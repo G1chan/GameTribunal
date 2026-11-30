@@ -1,0 +1,615 @@
+import 'dart:async';
+import 'package:flame/game.dart';
+import 'package:flutter/material.dart';
+import '../screens/avatar_studio_page.dart';
+import '../services/auth_service.dart';
+import '../services/plaza_service.dart';
+import '../services/sound_effect_service.dart';
+import '../services/user_service.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_theme.dart';
+import 'courtroom_plaza_game.dart';
+import 'juror_profile_sheet.dart';
+
+/// 외부(사건 상세 빠른 댓글 등)에서 광장 내 내 아바타 말풍선을 띄우기 위한 컨트롤러
+class CourtroomPlazaController {
+  void Function(String text)? _onShout;
+
+  void shout(String text) => _onShout?.call(text);
+}
+
+/// A안(반블라인드) 2D 대법정 광장 위젯:
+/// - 투표 전에는 블라인드 잠금 카드를 표시
+/// - 투표 완료(또는 마감) 시 Flame 2D 원목 대법정 광장 + 실시간 아바타 이동 + 말풍선 오픈
+class CourtroomPlazaWidget extends StatefulWidget {
+  const CourtroomPlazaWidget({
+    super.key,
+    required this.caseId,
+    required this.isUnlocked,
+    this.mySide,
+    this.controller,
+    this.onPostAsComment,
+    this.height = 310,
+    this.managePresence = true,
+    this.isFullscreen = false,
+    this.initialAvatars = const <PlazaAvatarState>[],
+  });
+
+  final String caseId;
+  final bool isUnlocked;
+  final String? mySide; // 하위 호환용
+  final CourtroomPlazaController? controller;
+  final Future<bool> Function(String text)? onPostAsComment;
+  final double height;
+  final bool managePresence;
+  final bool isFullscreen;
+  final List<PlazaAvatarState> initialAvatars;
+
+  @override
+  State<CourtroomPlazaWidget> createState() => _CourtroomPlazaWidgetState();
+}
+
+class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
+  static const _quickShouts = [
+    '명백한 과실!',
+    '억울합니다!',
+    '반박 불가',
+    '판사님!',
+    '다시 돌려봐요',
+  ];
+
+  final _shoutController = TextEditingController();
+
+  CourtroomPlazaGame? _game;
+  StreamSubscription<List<PlazaAvatarState>>? _plazaSub;
+  StreamSubscription<UserProfile?>? _profileSub;
+
+  late List<PlazaAvatarState> _latestAvatars = List.of(widget.initialAvatars);
+  UserProfile? _myProfile;
+  bool _joined = false;
+  bool _postAlsoToComments = false;
+  bool _isSendingShout = false;
+  DateTime _lastMoveSent = DateTime.fromMillisecondsSinceEpoch(0);
+
+  String? get _uid => AuthService.instance.currentUser?.uid;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?._onShout = _handleExternalShout;
+    if (widget.isUnlocked) {
+      _activatePlaza();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CourtroomPlazaWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?._onShout = null;
+      widget.controller?._onShout = _handleExternalShout;
+    }
+    if (!oldWidget.isUnlocked && widget.isUnlocked) {
+      _activatePlaza();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller?._onShout = null;
+    _plazaSub?.cancel();
+    _profileSub?.cancel();
+    _shoutController.dispose();
+    if (widget.managePresence && _joined && _uid != null) {
+      unawaited(
+        PlazaService.instance.leavePlaza(caseId: widget.caseId, uid: _uid!),
+      );
+    }
+    super.dispose();
+  }
+
+  void _activatePlaza() {
+    if (_game != null) return;
+    final uid = _uid ?? '';
+
+    _game = CourtroomPlazaGame(
+      myUid: uid,
+      onMoveSelf: _handleMoveSelf,
+      onTapOtherAvatar: (targetUid, targetNick) {
+        if (!mounted) return;
+        showJurorProfileSheet(
+          context,
+          uid: targetUid,
+          fallbackNickname: targetNick,
+        );
+      },
+    );
+
+    if (_latestAvatars.isNotEmpty) {
+      _game!.syncAvatars(_latestAvatars);
+    }
+
+    _plazaSub = PlazaService.instance.watchPlaza(widget.caseId).listen((list) {
+      if (!mounted) return;
+      _latestAvatars = list;
+      _game?.syncAvatars(list);
+      setState(() {});
+    });
+
+    if (uid.isNotEmpty) {
+      _profileSub = UserService.instance.watchUser(uid).listen((profile) {
+        final prevAvatar = _myProfile?.avatarConfig;
+        final prevNick = _myProfile?.nickname;
+        final prevLevel = _myProfile?.level;
+        _myProfile = profile;
+        if (profile == null) return;
+
+        if (!_joined) {
+          _joined = true;
+          if (widget.managePresence) {
+            unawaited(_joinNow(profile));
+          }
+        } else if (widget.managePresence &&
+            (prevAvatar != profile.avatarConfig ||
+                prevNick != profile.nickname ||
+                prevLevel != profile.level)) {
+          // 꾸미기 후 위치는 그대로 유지하고 외형만 갱신
+          unawaited(
+            PlazaService.instance.updateAvatarAppearance(
+              caseId: widget.caseId,
+              uid: uid,
+              nickname: profile.nickname,
+              level: profile.level,
+              avatarConfig: profile.avatarConfig,
+            ),
+          );
+        }
+      });
+    }
+  }
+
+  Future<void> _joinNow(UserProfile profile) async {
+    final uid = _uid;
+    if (uid == null) return;
+
+    final joinedState = await PlazaService.instance.joinPlaza(
+      caseId: widget.caseId,
+      uid: uid,
+      nickname: profile.nickname,
+      level: profile.level,
+      avatarConfig: profile.avatarConfig,
+    );
+
+    if (!mounted) return;
+    if (_latestAvatars.every((a) => a.uid != uid)) {
+      _latestAvatars = [..._latestAvatars, joinedState];
+      _game?.syncAvatars(_latestAvatars);
+      setState(() {});
+    }
+  }
+
+  void _handleMoveSelf(double nx, double ny) {
+    final uid = _uid;
+    if (uid == null) return;
+    unawaited(SoundEffectService.instance.playStep());
+
+    final now = DateTime.now();
+    if (now.difference(_lastMoveSent).inMilliseconds < 180) return;
+    _lastMoveSent = now;
+
+    unawaited(
+      PlazaService.instance.moveAvatar(
+        caseId: widget.caseId,
+        uid: uid,
+        nx: nx,
+        ny: ny,
+      ),
+    );
+  }
+
+  void _handleExternalShout(String text) {
+    final uid = _uid;
+    if (uid == null || !widget.isUnlocked) return;
+    _game?.showMyBubbleLocal(text);
+    unawaited(SoundEffectService.instance.playBubblePop());
+    unawaited(
+      PlazaService.instance.sendBubble(
+        caseId: widget.caseId,
+        uid: uid,
+        text: text,
+      ),
+    );
+  }
+
+  Future<void> _sendShout(String rawText, {bool allowCommentPost = true}) async {
+    final text = rawText.trim();
+    final uid = _uid;
+    if (text.isEmpty || uid == null || _isSendingShout) return;
+
+    setState(() => _isSendingShout = true);
+    try {
+      if (allowCommentPost &&
+          _postAlsoToComments &&
+          widget.onPostAsComment != null) {
+        final ok = await widget.onPostAsComment!(text);
+        if (!ok) return;
+      }
+
+      _game?.showMyBubbleLocal(text);
+      unawaited(SoundEffectService.instance.playBubblePop());
+      await PlazaService.instance.sendBubble(
+        caseId: widget.caseId,
+        uid: uid,
+        text: text,
+      );
+      if (mounted && rawText == _shoutController.text) {
+        _shoutController.clear();
+      }
+    } finally {
+      if (mounted) setState(() => _isSendingShout = false);
+    }
+  }
+
+  void _openFullscreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: const Text(
+              '실시간 2D 대법정 광장',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+            ),
+            actions: [
+              IconButton(
+                tooltip: '내 아바타 꾸미기',
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const AvatarStudioPage()),
+                ),
+                icon: const Icon(Icons.auto_fix_high_rounded),
+              ),
+            ],
+          ),
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: CourtroomPlazaWidget(
+                caseId: widget.caseId,
+                isUnlocked: true,
+                onPostAsComment: widget.onPostAsComment,
+                managePresence: false,
+                isFullscreen: true,
+                initialAvatars: _latestAvatars,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.isUnlocked) {
+      return _LockedPlazaCard(
+        onOpenStudio: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const AvatarStudioPage()),
+        ),
+      );
+    }
+
+    final muted = SoundEffectService.instance.isMuted;
+
+    final canvasWidget = ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: _game != null
+          ? GameWidget(game: _game!)
+          : const Center(child: CircularProgressIndicator()),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        color: context.surfaceColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFFD99B38).withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: widget.isFullscreen ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 상단 헤더 바
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF10B981),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Text(
+                  '2D 배심원 대법정',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD99B38).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '접속 ${_latestAvatars.length}명',
+                    style: const TextStyle(
+                      color: Color(0xFFF59E0B),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: muted ? '효과음 켜기' : '효과음 끄기',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    SoundEffectService.instance.toggleMute();
+                    setState(() {});
+                  },
+                  icon: Icon(
+                    muted
+                        ? Icons.volume_off_rounded
+                        : Icons.volume_up_rounded,
+                    size: 19,
+                    color: context.mutedColor,
+                  ),
+                ),
+                if (!widget.isFullscreen)
+                  IconButton(
+                    tooltip: '전체 화면으로 크게 보기',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _openFullscreen,
+                    icon: const Icon(
+                      Icons.open_in_full_rounded,
+                      size: 18,
+                      color: AppColors.primary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          // Flame 2D 원목 대법정 캔버스 (전체화면에서는 Expanded로 자동 맞춤 → 오버플로우 방지)
+          if (widget.isFullscreen)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: SizedBox.expand(child: canvasWidget),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: SizedBox(
+                height: widget.height,
+                width: double.infinity,
+                child: canvasWidget,
+              ),
+            ),
+
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.touch_app_rounded,
+                  size: 14,
+                  color: context.mutedColor,
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    '바닥을 터치해 이동 · 배심원을 터치하면 프로필 확인',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: context.mutedColor, fontSize: 11),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                InkWell(
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AvatarStudioPage()),
+                  ),
+                  child: const Text(
+                    '아바타 꾸미기 >',
+                    style: TextStyle(
+                      color: AppColors.primary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // 빠른 말풍선 외치기 칩
+          SizedBox(
+            height: 36,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              scrollDirection: Axis.horizontal,
+              itemCount: _quickShouts.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (_, index) {
+                final shout = _quickShouts[index];
+                return ActionChip(
+                  label: Text(
+                    shout,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _sendShout(shout, allowCommentPost: false),
+                );
+              },
+            ),
+          ),
+
+          // 광장 한마디(말풍선) 입력바
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _shoutController,
+                        maxLength: 48,
+                        onSubmitted: (v) => _sendShout(v),
+                        decoration: const InputDecoration(
+                          counterText: '',
+                          isDense: true,
+                          hintText: '법정에서 말풍선 외치기 (7초 표시)',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: _isSendingShout
+                          ? null
+                          : () => _sendShout(_shoutController.text),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        minimumSize: const Size(64, 42),
+                      ),
+                      child: Text(_isSendingShout ? '...' : '외치기'),
+                    ),
+                  ],
+                ),
+                if (widget.onPostAsComment != null)
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 24,
+                        height: 26,
+                        child: Checkbox(
+                          value: _postAlsoToComments,
+                          activeColor: AppColors.primary,
+                          onChanged: (v) => setState(
+                            () => _postAlsoToComments = v ?? false,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(
+                            () => _postAlsoToComments = !_postAlsoToComments,
+                          ),
+                          child: Text(
+                            '외친 내용을 사건 판독 댓글로도 함께 등록 (+15 XP)',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: context.mutedColor,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LockedPlazaCard extends StatelessWidget {
+  const _LockedPlazaCard({required this.onOpenStudio});
+  final VoidCallback onOpenStudio;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF362117),
+            Color(0xFF22140D),
+          ],
+        ),
+        border: Border.all(
+          color: const Color(0xFFD99B38).withValues(alpha: 0.55),
+        ),
+      ),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.gavel_rounded,
+            color: Color(0xFFFDE047),
+            size: 32,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '2D 배심원 대법정 광장 (블라인드 잠금)',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+              fontSize: 15,
+            ),
+          ),
+          const SizedBox(height: 5),
+          const Text(
+            '위에서 과실 판정 투표를 완료하면 내 커스텀 아바타로 대법정 광장에 입장해\n다른 배심원들과 자유롭게 이동하며 말풍선으로 소통할 수 있습니다.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 12,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: onOpenStudio,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFFFDE68A),
+              side: BorderSide(
+                color: const Color(0xFFD99B38).withValues(alpha: 0.65),
+              ),
+              visualDensity: VisualDensity.compact,
+            ),
+            icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+            label: const Text(
+              '입장 전 내 아바타 미리 꾸미기',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

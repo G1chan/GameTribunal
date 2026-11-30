@@ -1,10 +1,16 @@
+import 'package:confetti/confetti.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import '../models/avatar_config.dart';
 import '../models/shop_item.dart';
 import '../services/auth_service.dart';
 import '../services/user_service.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_theme.dart';
 import '../widgets/app_header.dart';
+import '../widgets/custom_avatar_view.dart';
 import '../widgets/user_avatar.dart';
+import 'avatar_studio_page.dart';
 
 class ShopPage extends StatefulWidget {
   const ShopPage({super.key, this.initialTab = 0});
@@ -15,7 +21,16 @@ class ShopPage extends StatefulWidget {
 }
 
 class _ShopPageState extends State<ShopPage> {
+  late final ConfettiController _confettiController = ConfettiController(
+    duration: const Duration(milliseconds: 1400),
+  );
   bool _isProcessing = false;
+
+  @override
+  void dispose() {
+    _confettiController.dispose();
+    super.dispose();
+  }
 
   Future<void> _buyItem(UserProfile profile, ShopItem item) async {
     if (_isProcessing) return;
@@ -50,11 +65,11 @@ class _ShopPageState extends State<ShopPage> {
         item: item,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${item.name} 구매 완료! 내 보관함에서 확인하세요.'),
-        ),
-      );
+      _confettiController.play();
+      final msg = item.isAvatarPart
+          ? '${item.name} 구매 & 자동 장착 완료! 아바타 스튜디오에서 자유롭게 조합해 보세요.'
+          : '${item.name} 구매 완료! 내 보관함에서 확인하세요.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -82,6 +97,31 @@ class _ShopPageState extends State<ShopPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('칭호 변경 실패: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _equipAvatarPart(UserProfile profile, ShopItem item) async {
+    if (_isProcessing || item.avatarSlot == null || item.avatarPartId == null) {
+      return;
+    }
+    setState(() => _isProcessing = true);
+    try {
+      final next = profile.avatarConfig.withSlot(
+        item.avatarSlot!,
+        item.avatarPartId!,
+      );
+      await UserService.instance.saveAvatarConfig(profile.uid, next);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${item.name}을(를) 아바타에 장착했습니다!')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('장착 실패: $e')),
       );
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -129,80 +169,127 @@ class _ShopPageState extends State<ShopPage> {
                 '포인트 상점 & 보관함',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
               ),
-              bottom: const TabBar(
+              bottom: TabBar(
                 indicatorColor: AppColors.red,
                 labelColor: AppColors.red,
-                unselectedLabelColor: AppColors.muted,
-                labelStyle: TextStyle(fontWeight: FontWeight.w900),
-                tabs: [
+                unselectedLabelColor: context.mutedColor,
+                labelStyle: const TextStyle(fontWeight: FontWeight.w900),
+                tabs: const [
                   Tab(text: '포인트 상점'),
                   Tab(text: '내 보관함'),
                 ],
               ),
             ),
-            body: Column(
+            body: Stack(
               children: [
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppColors.field,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      LevelUserAvatar(
-                        level: profile.level,
-                        photoUrl: profile.photoUrl,
-                        radius: 22,
+                Column(
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppColors.field,
+                        borderRadius: BorderRadius.circular(14),
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '사용 가능 포인트',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 11,
+                      child: Row(
+                        children: [
+                          LevelUserAvatar(
+                            level: profile.level,
+                            photoUrl: profile.photoUrl,
+                            avatarConfig: profile.avatarConfig,
+                            radius: 23,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '사용 가능 포인트',
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                                Text(
+                                  '${profile.points} P',
+                                  style: const TextStyle(
+                                    color: Color(0xFFFFC84D),
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                Text(
+                                  '누적 ${profile.totalEarnedPoints} P (순위 유지)',
+                                  style: const TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 10.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          FilledButton.icon(
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const AvatarStudioPage(),
                               ),
                             ),
-                            Text(
-                              '${profile.points} P',
-                              style: const TextStyle(
-                                color: Color(0xFFFFC84D),
-                                fontSize: 20,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: const Icon(
+                              Icons.auto_fix_high_rounded,
+                              size: 16,
+                            ),
+                            label: const Text(
+                              '아바타 꾸미기',
+                              style: TextStyle(
+                                fontSize: 12,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
-                            Text(
-                              '명예의 전당 누적 포인트: ${profile.totalEarnedPoints} P (차감 안 됨)',
-                              style: const TextStyle(
-                                color: Colors.white60,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    Expanded(
+                      child: TabBarView(
+                        children: [
+                          _ShopCatalogTab(
+                            profile: profile,
+                            isProcessing: _isProcessing,
+                            onBuy: (item) => _buyItem(profile, item),
+                          ),
+                          _InventoryTab(
+                            profile: profile,
+                            isProcessing: _isProcessing,
+                            onEquipTitle: (id) =>
+                                _toggleEquipTitle(profile, id),
+                            onEquipAvatarPart: (item) =>
+                                _equipAvatarPart(profile, item),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      _ShopCatalogTab(
-                        profile: profile,
-                        isProcessing: _isProcessing,
-                        onBuy: (item) => _buyItem(profile, item),
-                      ),
-                      _InventoryTab(
-                        profile: profile,
-                        isProcessing: _isProcessing,
-                        onEquipTitle: (id) => _toggleEquipTitle(profile, id),
-                      ),
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: ConfettiWidget(
+                    confettiController: _confettiController,
+                    blastDirectionality: BlastDirectionality.explosive,
+                    shouldLoop: false,
+                    numberOfParticles: 28,
+                    colors: const [
+                      AppColors.primary,
+                      AppColors.gold,
+                      Color(0xFF38BDF8),
+                      Color(0xFF10B981),
+                      Color(0xFFEC4899),
                     ],
                   ),
                 ),
@@ -228,55 +315,87 @@ class _ShopCatalogTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final consumables = ShopCatalog.items
-        .where((i) => i.category == ShopItemCategory.consumable)
-        .toList();
-    final titles = ShopCatalog.items
-        .where((i) => i.category == ShopItemCategory.title)
-        .toList();
+    final consumables = ShopCatalog.consumables;
+    final titles = ShopCatalog.titles;
+    final avatarParts = ShopCatalog.avatarParts;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
       children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                '아바타 꾸미기 파츠 (법정 광장 공용)',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+              ),
+            ),
+            Text(
+              '${profile.ownedAvatarParts.length}/${avatarParts.length}',
+              style: TextStyle(
+                color: context.mutedColor,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ...avatarParts.asMap().entries.map((entry) {
+          final item = entry.value;
+          final owned = item.avatarPartId != null &&
+              profile.ownedAvatarParts.contains(item.avatarPartId);
+          return _ShopItemCard(
+            item: item,
+            profile: profile,
+            canAfford: profile.points >= item.price,
+            alreadyOwned: owned,
+            ownedCount: 0,
+            isProcessing: isProcessing,
+            onBuy: () => onBuy(item),
+          )
+              .animate()
+              .fadeIn(duration: 240.ms, delay: (entry.key * 30).ms)
+              .slideY(begin: 0.04, end: 0);
+        }),
+        const SizedBox(height: 16),
         const Text(
           '기능성 아이템',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 8),
-        ...consumables.map(
-          (item) {
-            final count = item.id == ShopCatalog.nicknameTicketId
-                ? profile.nicknameTickets
-                : profile.boostTickets;
-            return _ShopItemCard(
-              item: item,
-              canAfford: profile.points >= item.price,
-              alreadyOwned: false,
-              ownedCount: count,
-              isProcessing: isProcessing,
-              onBuy: () => onBuy(item),
-            );
-          },
-        ),
+        ...consumables.map((item) {
+          final count = item.id == ShopCatalog.nicknameTicketId
+              ? profile.nicknameTickets
+              : profile.boostTickets;
+          return _ShopItemCard(
+            item: item,
+            profile: profile,
+            canAfford: profile.points >= item.price,
+            alreadyOwned: false,
+            ownedCount: count,
+            isProcessing: isProcessing,
+            onBuy: () => onBuy(item),
+          );
+        }),
         const SizedBox(height: 16),
         const Text(
           '특별 배심원 칭호',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 8),
-        ...titles.map(
-          (item) {
-            final owned = profile.ownedTitles.contains(item.id);
-            return _ShopItemCard(
-              item: item,
-              canAfford: profile.points >= item.price,
-              alreadyOwned: owned,
-              ownedCount: 0,
-              isProcessing: isProcessing,
-              onBuy: () => onBuy(item),
-            );
-          },
-        ),
+        ...titles.map((item) {
+          final owned = profile.ownedTitles.contains(item.id);
+          return _ShopItemCard(
+            item: item,
+            profile: profile,
+            canAfford: profile.points >= item.price,
+            alreadyOwned: owned,
+            ownedCount: 0,
+            isProcessing: isProcessing,
+            onBuy: () => onBuy(item),
+          );
+        }),
       ],
     );
   }
@@ -285,6 +404,7 @@ class _ShopCatalogTab extends StatelessWidget {
 class _ShopItemCard extends StatelessWidget {
   const _ShopItemCard({
     required this.item,
+    required this.profile,
     required this.canAfford,
     required this.alreadyOwned,
     required this.ownedCount,
@@ -293,6 +413,7 @@ class _ShopItemCard extends StatelessWidget {
   });
 
   final ShopItem item;
+  final UserProfile profile;
   final bool canAfford;
   final bool alreadyOwned;
   final int ownedCount;
@@ -305,14 +426,18 @@ class _ShopItemCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: context.surfaceColor,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.line),
+        border: Border.all(color: context.lineColor),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _ShopItemThumbnail(item: item, size: 68),
+          _ShopItemThumbnail(
+            item: item,
+            size: 68,
+            baseAvatar: profile.avatarConfig,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -336,7 +461,7 @@ class _ShopItemCard extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: AppColors.redPale,
+                          color: context.redPaleColor,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
@@ -357,8 +482,8 @@ class _ShopItemCard extends StatelessWidget {
                 const SizedBox(height: 5),
                 Text(
                   item.description,
-                  style: const TextStyle(
-                    color: AppColors.muted,
+                  style: TextStyle(
+                    color: context.mutedColor,
                     fontSize: 12,
                     height: 1.35,
                   ),
@@ -405,16 +530,22 @@ class _InventoryTab extends StatelessWidget {
     required this.profile,
     required this.isProcessing,
     required this.onEquipTitle,
+    required this.onEquipAvatarPart,
   });
 
   final UserProfile profile;
   final bool isProcessing;
   final ValueChanged<String?> onEquipTitle;
+  final ValueChanged<ShopItem> onEquipAvatarPart;
 
   @override
   Widget build(BuildContext context) {
     final ownedTitleItems = profile.ownedTitles
         .map(ShopCatalog.findById)
+        .whereType<ShopItem>()
+        .toList();
+    final ownedAvatarItems = profile.ownedAvatarParts
+        .map(ShopCatalog.findByAvatarPartId)
         .whereType<ShopItem>()
         .toList();
 
@@ -424,6 +555,93 @@ class _InventoryTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
       children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                '보유 중인 아바타 파츠',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AvatarStudioPage()),
+              ),
+              icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+              label: const Text('스튜디오'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (ownedAvatarItems.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: context.surfaceColor,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: context.lineColor),
+            ),
+            child: Text(
+              '아직 구매한 프리미엄 아바타 파츠가 없습니다. 스튜디오에서 무료 파츠로 먼저 꾸미거나 상점에서 해금해 보세요!',
+              style: TextStyle(color: context.mutedColor, fontSize: 13),
+            ),
+          )
+        else
+          ...ownedAvatarItems.map((item) {
+            final equipped = item.avatarSlot != null &&
+                profile.avatarConfig.valueForSlot(item.avatarSlot!) ==
+                    item.avatarPartId;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(
+                  color: equipped ? item.accentColor : context.lineColor,
+                  width: equipped ? 1.5 : 1,
+                ),
+              ),
+              child: ListTile(
+                leading: _ShopItemThumbnail(
+                  item: item,
+                  size: 46,
+                  baseAvatar: profile.avatarConfig,
+                ),
+                title: Text(
+                  item.name,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                  ),
+                ),
+                subtitle: Text(
+                  equipped ? '현재 아바타에 착용 중' : '탭하여 바로 장착',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                trailing: equipped
+                    ? const Chip(
+                        label: Text(
+                          '장착 중',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      )
+                    : FilledButton(
+                        onPressed: isProcessing
+                            ? null
+                            : () => onEquipAvatarPart(item),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.red,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text('장착'),
+                      ),
+              ),
+            );
+          }),
+        const SizedBox(height: 18),
         const Text(
           '보유 중인 소모품 티켓',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
@@ -469,13 +687,13 @@ class _InventoryTab extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: context.surfaceColor,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.line),
+              border: Border.all(color: context.lineColor),
             ),
-            child: const Text(
+            child: Text(
               '아직 구매한 특별 칭호가 없습니다. 상점 탭에서 포인트로 구매해 장착해 보세요!',
-              style: TextStyle(color: AppColors.muted, fontSize: 13),
+              style: TextStyle(color: context.mutedColor, fontSize: 13),
             ),
           )
         else
@@ -486,7 +704,7 @@ class _InventoryTab extends StatelessWidget {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
                 side: BorderSide(
-                  color: equipped ? item.accentColor : AppColors.line,
+                  color: equipped ? item.accentColor : context.lineColor,
                   width: equipped ? 1.5 : 1,
                 ),
               ),
@@ -524,17 +742,17 @@ class _InventoryTab extends StatelessWidget {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '레벨이 오르면 프로필·랭킹·토론의 테두리가 자동으로 진화합니다.',
-          style: TextStyle(color: AppColors.muted, fontSize: 12),
+          style: TextStyle(color: context.mutedColor, fontSize: 12),
         ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
           decoration: BoxDecoration(
-            color: AppColors.surface,
+            color: context.surfaceColor,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.line),
+            border: Border.all(color: context.lineColor),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -543,24 +761,28 @@ class _InventoryTab extends StatelessWidget {
                 label: 'Lv.1~4\n실버',
                 level: 1,
                 photoUrl: profile.photoUrl,
+                avatarConfig: profile.avatarConfig,
                 unlocked: profile.level >= 1,
               ),
               _FramePreviewCell(
                 label: 'Lv.5~9\n사파이어',
                 level: 5,
                 photoUrl: profile.photoUrl,
+                avatarConfig: profile.avatarConfig,
                 unlocked: profile.level >= 5,
               ),
               _FramePreviewCell(
                 label: 'Lv.10~19\n루비',
                 level: 10,
                 photoUrl: profile.photoUrl,
+                avatarConfig: profile.avatarConfig,
                 unlocked: profile.level >= 10,
               ),
               _FramePreviewCell(
                 label: 'Lv.20+\n챌린저',
                 level: 20,
                 photoUrl: profile.photoUrl,
+                avatarConfig: profile.avatarConfig,
                 unlocked: profile.level >= 20,
               ),
             ],
@@ -587,9 +809,9 @@ class _TicketInventoryCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: context.surfaceColor,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.line),
+        border: Border.all(color: context.lineColor),
       ),
       child: Column(
         children: [
@@ -604,7 +826,7 @@ class _TicketInventoryCard extends StatelessWidget {
           Text(
             '$count장 보유',
             style: TextStyle(
-              color: count > 0 ? AppColors.red : AppColors.muted,
+              color: count > 0 ? AppColors.red : context.mutedColor,
               fontWeight: FontWeight.w900,
               fontSize: 15,
             ),
@@ -613,7 +835,7 @@ class _TicketInventoryCard extends StatelessWidget {
           Text(
             usageHint,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.muted, fontSize: 10),
+            style: TextStyle(color: context.mutedColor, fontSize: 10),
           ),
         ],
       ),
@@ -626,12 +848,14 @@ class _FramePreviewCell extends StatelessWidget {
     required this.label,
     required this.level,
     required this.photoUrl,
+    required this.avatarConfig,
     required this.unlocked,
   });
 
   final String label;
   final int level;
   final String? photoUrl;
+  final AvatarConfig avatarConfig;
   final bool unlocked;
 
   @override
@@ -643,6 +867,7 @@ class _FramePreviewCell extends StatelessWidget {
           child: LevelUserAvatar(
             level: level,
             photoUrl: photoUrl,
+            avatarConfig: avatarConfig,
             radius: 22,
           ),
         ),
@@ -653,7 +878,7 @@ class _FramePreviewCell extends StatelessWidget {
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w800,
-            color: unlocked ? AppColors.ink : AppColors.muted,
+            color: unlocked ? context.inkColor : context.mutedColor,
           ),
         ),
       ],
@@ -662,12 +887,41 @@ class _FramePreviewCell extends StatelessWidget {
 }
 
 class _ShopItemThumbnail extends StatelessWidget {
-  const _ShopItemThumbnail({required this.item, required this.size});
+  const _ShopItemThumbnail({
+    required this.item,
+    required this.size,
+    this.baseAvatar,
+  });
   final ShopItem item;
   final double size;
+  final AvatarConfig? baseAvatar;
 
   @override
   Widget build(BuildContext context) {
+    if (item.isAvatarPart &&
+        item.avatarSlot != null &&
+        item.avatarPartId != null) {
+      final preview = (baseAvatar ?? const AvatarConfig()).withSlot(
+        item.avatarSlot!,
+        item.avatarPartId!,
+      );
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: size,
+          height: size,
+          color: item.accentColor.withValues(alpha: 0.14),
+          alignment: Alignment.center,
+          child: CustomAvatarView(
+            config: preview,
+            size: size,
+            fullBody:
+                item.avatarSlot == 'outfit' || item.avatarSlot == 'prop',
+          ),
+        ),
+      );
+    }
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: Container(

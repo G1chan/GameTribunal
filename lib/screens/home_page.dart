@@ -14,6 +14,7 @@ import '../widgets/user_avatar.dart';
 import '../widgets/verdict_bar.dart';
 import 'case_create_step1_page.dart';
 import 'case_detail_page.dart';
+import 'game_party_map_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, this.liveOnly = false});
@@ -305,6 +306,69 @@ class _HomePageState extends State<HomePage> {
                     value: filter,
                     onChanged: (v) => setState(() => filter = v),
                   ),
+                  if (!widget.liveOnly && !isSearching) ...[
+                    const SizedBox(height: 10),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const GamePartyMapPage()),
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: context.surfaceColor,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppColors.primary.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: context.redPaleColor,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.map_rounded,
+                                color: AppColors.primary,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    '내 주변 게임 팟 · PC방 모임 지도',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'OpenStreetMap에서 듀오·내전 오프라인 팟 찾기',
+                                    style: TextStyle(
+                                      color: context.mutedColor,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: context.mutedColor,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                   if (!widget.liveOnly &&
                       !isSearching &&
                       userProfile != null &&

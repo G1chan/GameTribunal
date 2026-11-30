@@ -44,8 +44,11 @@ extension AppThemeColors on BuildContext {
 }
 
 abstract final class AppTheme {
+  static const String fontFamily = 'NanumSquareRound';
+
   static ThemeData get dark => ThemeData(
         useMaterial3: true,
+        fontFamily: fontFamily,
         brightness: Brightness.dark,
         scaffoldBackgroundColor: AppColors.background,
         colorScheme: ColorScheme.fromSeed(
@@ -95,6 +98,7 @@ abstract final class AppTheme {
 
   static ThemeData get light => ThemeData(
         useMaterial3: true,
+        fontFamily: fontFamily,
         brightness: Brightness.light,
         scaffoldBackgroundColor: const Color(0xFFF6F4FB),
         colorScheme: ColorScheme.fromSeed(

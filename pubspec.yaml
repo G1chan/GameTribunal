@@ -9,18 +9,32 @@ environment:
 dependencies:
   chewie: ^1.18.1
   cloud_firestore: ^7.2.0
+  confetti: ^0.8.0
   crypto: ^3.0.8
   file_picker: ^13.4.1
   firebase_auth: ^7.1.0
   firebase_core: ^5.2.0
+  firebase_database: ^13.1.0
   firebase_messaging: ^17.1.0
   fl_chart: ^1.3.1
+  flame: ^1.38.2
+  flame_audio: ^2.12.2
+  flame_svg: ^2.0.0
   flutter:
     sdk: flutter
+  flutter_animate: ^4.5.2
   flutter_edge_ai: ^2.7.1
   flutter_edge_ai_litertlm: ^1.21.0
+  flutter_map: ^8.3.2
+  flutter_svg: ^2.5.1
   google_sign_in: ^6.2.0
+  hive_ce: ^2.24.0
+  hive_ce_flutter: ^2.6.0
   http: ^1.6.0
+  latlong2: ^0.10.1
+  pdf: ^3.13.1
+  printing: ^5.15.1
+  qr_flutter: ^4.1.0
   screenshot: ^3.0.0
   share_plus: ^13.3.1
   sign_in_with_apple: ^8.2.0
@@ -36,3 +50,15 @@ flutter:
   assets:
     - assets/images/
     - assets/images/shop/
+    - assets/audio/
+  fonts:
+    - family: NanumSquareRound
+      fonts:
+        - asset: assets/fonts/NanumSquareRoundR.ttf
+          weight: 400
+        - asset: assets/fonts/NanumSquareRoundB.ttf
+          weight: 700
+        - asset: assets/fonts/NanumSquareRoundEB.ttf
+          weight: 800
+        - asset: assets/fonts/NanumSquareRoundEB.ttf
+          weight: 900

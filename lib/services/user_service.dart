@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import '../models/avatar_config.dart';
 import '../models/shop_item.dart';
+import 'avatar_cache_service.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -8,7 +11,6 @@ typedef JsonMap = Map<String, dynamic>;
 class PolicyConfig {
   PolicyConfig._();
 
-  // 테스트 단계에서는 3건으로 두고, 실제 배포 시 10건으로 올리면 됩니다.
   static const int minValidJudgedForAccuracy = 3;
   static const int minVotesForValidCase = 3;
   static const double decisiveThreshold = 0.60; // 60:40 이상일 때만 유효 판결
@@ -53,7 +55,6 @@ class GameAccountInfo {
     '마스터 이상',
   ];
 
-  /// 플래티넘 이상을 상위 티어 배심원으로 분류 (리포트 집계용)
   bool get isHighTier =>
       tier == '플래티넘' || tier == '에메랄드/다이아' || tier == '마스터 이상';
 
@@ -100,16 +101,18 @@ class UserProfile {
     this.dailyMissionClaimed = false,
     this.bookmarkedCaseIds = const <String>[],
     this.darkMode = true,
+    this.avatarConfig = const AvatarConfig(),
+    this.ownedAvatarParts = const <String>[],
   }) : totalEarnedPoints = totalEarnedPoints ?? points;
 
   final String uid;
   final String nickname;
   final String email;
   final List<String> favoriteGames;
-  final int xp; // 누적 경험치
+  final int xp;
   final int level;
-  final int points; // 상점에서 사용 가능한 보유 포인트
-  final int totalEarnedPoints; // 누적 획득 포인트 (명예의 전당 랭킹 기준)
+  final int points;
+  final int totalEarnedPoints;
   final int totalVotes;
   final int validJudgedCount;
   final int hitCount;
@@ -122,13 +125,15 @@ class UserProfile {
   final String? equippedTitleId;
   final int nicknameTickets;
   final int boostTickets;
-  final int currentStreak; // 현재 연속 적중 횟수
-  final int bestStreak; // 역대 최고 연속 적중 횟수
-  final String dailyMissionDate; // YYYY-MM-DD
+  final int currentStreak;
+  final int bestStreak;
+  final String dailyMissionDate;
   final int dailyVotesCount;
   final bool dailyMissionClaimed;
   final List<String> bookmarkedCaseIds;
   final bool darkMode;
+  final AvatarConfig avatarConfig;
+  final List<String> ownedAvatarParts;
 
   static String todayKey() {
     final now = DateTime.now();
@@ -151,14 +156,11 @@ class UserProfile {
 
   ShopItem? get equippedTitleItem => ShopCatalog.findById(equippedTitleId);
 
-  /// 특정 게임에 등록된 티어 조회 (없으면 '미등록')
   String tierForGame(String game) => gameAccounts[game]?.tier ?? '미등록';
 
   bool isHighTierForGame(String game) =>
       gameAccounts[game]?.isHighTier ?? false;
 
-  /// 누적 XP로 현재 레벨, 현재 레벨 내 경험치, 다음 레벨 필요 XP 계산
-  /// 공식: 다음 레벨 필요 XP = 현재 레벨 * 100
   static ({int level, int currentXp, int nextLevelXp}) computeLevelProgress(
     int totalXp,
   ) {
@@ -174,7 +176,6 @@ class UserProfile {
   ({int level, int currentXp, int nextLevelXp}) get levelProgress =>
       computeLevelProgress(xp);
 
-  /// 레벨 구간별 기본 칭호
   String get title {
     if (level >= 20) return '수석 판사';
     if (level >= 10) return '신뢰 배심원';
@@ -182,7 +183,6 @@ class UserProfile {
     return '견습 배심원';
   }
 
-  /// 최소 유효 판결 참여 수 이상일 때만 적중률 계산
   double? get accuracyRate {
     if (validJudgedCount < PolicyConfig.minValidJudgedForAccuracy) return null;
     return (hitCount / validJudgedCount) * 100;
@@ -214,6 +214,11 @@ class UserProfile {
         }
       });
     }
+
+    final rawAvatar = data['avatarConfig'];
+    final avatarConfig = rawAvatar is Map
+        ? AvatarConfig.fromMap(rawAvatar)
+        : const AvatarConfig();
 
     return UserProfile(
       uid: doc.id,
@@ -256,6 +261,11 @@ class UserProfile {
               .toList() ??
           const <String>[],
       darkMode: (data['darkMode'] as bool?) ?? true,
+      avatarConfig: avatarConfig,
+      ownedAvatarParts: (data['ownedAvatarParts'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const <String>[],
     );
   }
 }
@@ -268,7 +278,6 @@ class UserService {
 
   CollectionReference<JsonMap> get _users => _db.collection('users');
 
-  /// 로그인·회원가입 시 Firestore에 유저 문서가 없으면 초기값으로 생성
   Future<UserProfile> ensureUserDocument(
     User firebaseUser, {
     String? preferredNickname,
@@ -277,7 +286,11 @@ class UserService {
     final snapshot = await docRef.get();
 
     if (snapshot.exists) {
-      return UserProfile.fromDoc(snapshot);
+      final profile = UserProfile.fromDoc(snapshot);
+      unawaited(
+        AvatarCacheService.instance.save(profile.uid, profile.avatarConfig),
+      );
+      return profile;
     }
 
     final fallbackEmailName =
@@ -315,6 +328,8 @@ class UserService {
       'dailyMissionClaimed': false,
       'bookmarkedCaseIds': <String>[],
       'darkMode': true,
+      'avatarConfig': const AvatarConfig().toMap(),
+      'ownedAvatarParts': <String>[],
       'onboardingCompleted': false,
       'notificationsEnabled': true,
       'createdAt': FieldValue.serverTimestamp(),
@@ -324,22 +339,27 @@ class UserService {
     return UserProfile.fromDoc(created);
   }
 
-  /// 내 유저 정보 실시간 구독 (프로필·홈·알림·토론 자동 갱신용)
   Stream<UserProfile?> watchUser(String uid) {
     return _users.doc(uid).snapshots().map((doc) {
       if (!doc.exists) return null;
-      return UserProfile.fromDoc(doc);
+      final profile = UserProfile.fromDoc(doc);
+      unawaited(
+        AvatarCacheService.instance.save(profile.uid, profile.avatarConfig),
+      );
+      return profile;
     });
   }
 
-  /// 내 유저 정보 1회 조회
   Future<UserProfile?> getUser(String uid) async {
     final doc = await _users.doc(uid).get();
     if (!doc.exists) return null;
-    return UserProfile.fromDoc(doc);
+    final profile = UserProfile.fromDoc(doc);
+    unawaited(
+      AvatarCacheService.instance.save(profile.uid, profile.avatarConfig),
+    );
+    return profile;
   }
 
-  /// 전체 유저 실시간 랭킹 구독 (기존 유저 누락 없이 누적 획득 포인트 순 정렬)
   Stream<List<UserProfile>> watchLeaderboard({int limit = 100}) {
     return _users.limit(limit).snapshots().map((snap) {
       final list = snap.docs.map(UserProfile.fromDoc).toList();
@@ -348,7 +368,6 @@ class UserService {
     });
   }
 
-  /// 온보딩에서 선택한 관심 게임 저장
   Future<void> saveFavoriteGames(String uid, List<String> games) async {
     await _users.doc(uid).set(
       {
@@ -359,7 +378,6 @@ class UserService {
     );
   }
 
-  /// 다크 모드 설정 저장
   Future<void> updateDarkMode(String uid, bool enabled) async {
     await _users.doc(uid).set(
       {'darkMode': enabled},
@@ -367,7 +385,15 @@ class UserService {
     );
   }
 
-  /// 관심 사건 북마크(찜) 토글
+  /// 커스텀 아바타 설정 저장 (Firestore + Hive CE 로컬 캐시 동시 반영)
+  Future<void> saveAvatarConfig(String uid, AvatarConfig config) async {
+    await AvatarCacheService.instance.save(uid, config);
+    await _users.doc(uid).set(
+      {'avatarConfig': config.toMap()},
+      SetOptions(merge: true),
+    );
+  }
+
   Future<void> toggleBookmark({
     required String uid,
     required String caseId,
@@ -383,7 +409,6 @@ class UserService {
     );
   }
 
-  /// 일일 배심원 미션 보상 수령 (하루 3건 판정 달성 시 +25 P, +30 XP)
   Future<void> claimDailyMission(String uid) async {
     final docRef = _users.doc(uid);
     final today = UserProfile.todayKey();
@@ -431,7 +456,6 @@ class UserService {
     });
   }
 
-  /// 프로필 사진 URL 저장 (null 전달 시 기본 아바타로 초기화)
   Future<void> updatePhotoUrl(String uid, String? photoUrl) async {
     await _users.doc(uid).set(
       {'photoUrl': photoUrl},
@@ -439,7 +463,6 @@ class UserService {
     );
   }
 
-  /// 닉네임 변경 (requireTicket이 true이면 닉네임 변경권 1장 차감)
   Future<void> updateNickname(
     String uid,
     String nickname, {
@@ -472,12 +495,14 @@ class UserService {
     });
   }
 
-  /// 포인트 상점 아이템 구매 (보유 포인트 차감 · 누적 포인트 유지)
+  /// 포인트 상점 아이템 구매 (소모품 · 칭호 · 아바타 파츠 통합)
   Future<void> purchaseShopItem({
     required String uid,
     required ShopItem item,
   }) async {
     final docRef = _users.doc(uid);
+    AvatarConfig? updatedAvatar;
+
     await _db.runTransaction((tx) async {
       final snap = await tx.get(docRef);
       final data = snap.data() ?? const <String, dynamic>{};
@@ -510,6 +535,29 @@ class UserService {
         if (data['equippedTitleId'] == null) {
           updates['equippedTitleId'] = item.id;
         }
+      } else if (item.isAvatarPart &&
+          item.avatarSlot != null &&
+          item.avatarPartId != null) {
+        final ownedParts = (data['ownedAvatarParts'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            <String>[];
+        if (ownedParts.contains(item.avatarPartId)) {
+          throw StateError('이미 보유 중인 아바타 파츠입니다.');
+        }
+        ownedParts.add(item.avatarPartId!);
+        updates['ownedAvatarParts'] = ownedParts;
+
+        final rawAvatar = data['avatarConfig'];
+        final currentAvatar = rawAvatar is Map
+            ? AvatarConfig.fromMap(rawAvatar)
+            : const AvatarConfig();
+        final nextAvatar = currentAvatar.withSlot(
+          item.avatarSlot!,
+          item.avatarPartId!,
+        );
+        updates['avatarConfig'] = nextAvatar.toMap();
+        updatedAvatar = nextAvatar;
       } else if (item.id == ShopCatalog.nicknameTicketId) {
         final currentTickets = (data['nicknameTickets'] as num?)?.toInt() ?? 0;
         updates['nicknameTickets'] = currentTickets + 1;
@@ -520,9 +568,12 @@ class UserService {
 
       tx.set(docRef, updates, SetOptions(merge: true));
     });
+
+    if (updatedAvatar != null) {
+      await AvatarCacheService.instance.save(uid, updatedAvatar!);
+    }
   }
 
-  /// 보유 칭호 장착/해제 (null 전달 시 기본 레벨 칭호로 해제)
   Future<void> equipTitle({
     required String uid,
     required String? titleId,
@@ -546,7 +597,6 @@ class UserService {
     });
   }
 
-  /// 긴급 재판 부스트권 1장 차감
   Future<void> consumeBoostTicket(String uid) async {
     final docRef = _users.doc(uid);
     await _db.runTransaction((tx) async {
@@ -563,7 +613,6 @@ class UserService {
     });
   }
 
-  /// 게임별 계정 닉네임 및 티어 저장
   Future<void> saveGameAccount({
     required String uid,
     required String game,
@@ -583,7 +632,6 @@ class UserService {
     );
   }
 
-  /// 특정 게임 계정 연동 해제
   Future<void> removeGameAccount({
     required String uid,
     required String game,
@@ -593,7 +641,6 @@ class UserService {
     });
   }
 
-  /// 프로필의 판정 알림 스위치 저장
   Future<void> updateNotificationSetting(String uid, bool enabled) async {
     await _users.doc(uid).set(
       {'notificationsEnabled': enabled},
@@ -601,7 +648,6 @@ class UserService {
     );
   }
 
-  /// 알림함 확인 시각 기록 (안 읽은 알림 배지 초기화)
   Future<void> markNotificationsRead(String uid) async {
     await _users.doc(uid).set(
       {'lastNotificationReadAt': Timestamp.fromDate(DateTime.now())},
@@ -609,7 +655,6 @@ class UserService {
     );
   }
 
-  /// 회원 탈퇴 시 Firestore 유저 문서 및 myVotes 정리
   Future<void> deleteUserDocument(String uid) async {
     final userRef = _users.doc(uid);
     final myVotesSnap = await userRef.collection('myVotes').get();
@@ -622,7 +667,6 @@ class UserService {
     await batch.commit();
   }
 
-  /// 경험치·포인트·투표 통계·스트릭·일일 미션 진행도 안전하게 갱신 (트랜잭션)
   Future<void> addReward({
     required String uid,
     int xpDelta = 0,
@@ -664,7 +708,6 @@ class UserService {
         'hitCount': nextHit,
       };
 
-      // 일일 미션(오늘 투표 수) 자동 누적
       if (totalVotesDelta > 0) {
         final prevDate = (data['dailyMissionDate'] as String?) ?? '';
         final prevDaily = prevDate == today
@@ -677,7 +720,6 @@ class UserService {
         updates['dailyMissionClaimed'] = prevClaimed;
       }
 
-      // 연속 적중 스트릭 갱신
       if (streakResult != null) {
         final prevStreak = (data['currentStreak'] as num?)?.toInt() ?? 0;
         final prevBest = (data['bestStreak'] as num?)?.toInt() ?? 0;
@@ -691,7 +733,6 @@ class UserService {
     });
   }
 
-  /// 누적 획득 포인트 기준 전체 순위 계산 (상점에서 포인트를 써도 순위 유지)
   Future<int> getUserRank(int myEarnedPoints) async {
     final snap = await _users.get();
     var higher = 0;

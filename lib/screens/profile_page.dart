@@ -15,6 +15,7 @@ import 'login.dart';
 import 'my_cases_page.dart';
 import 'onboarding_page.dart';
 import 'shop_page.dart';
+import 'avatar_studio_page.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -379,6 +380,7 @@ class _ProfilePageState extends State<ProfilePage> {
                               Padding(
                                 padding: const EdgeInsets.all(4),
                                 child: LevelUserAvatar(
+                                  avatarConfig: profile.avatarConfig,
                                   level: profile.level,
                                   photoUrl: profile.photoUrl,
                                   radius: 31,
@@ -714,6 +716,21 @@ class _ProfilePageState extends State<ProfilePage> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AvatarStudioPage()),
+                  ),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                  icon: const Icon(Icons.auto_fix_high_rounded, size: 19),
+                  label: const Text('내 아바타 꾸미기 (스튜디오)'),
+                ),
               ),
               const SizedBox(height: 16),
               Row(

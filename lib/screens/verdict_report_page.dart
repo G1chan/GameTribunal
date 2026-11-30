@@ -8,6 +8,7 @@ import '../services/ai_moderation_engine.dart';
 import '../services/auth_service.dart';
 import '../services/case_service.dart';
 import '../services/user_service.dart';
+import '../services/verdict_pdf_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/ai_download_dialog.dart';
@@ -149,6 +150,33 @@ class _VerdictReportPageState extends State<VerdictReportPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('결과 공유 실패: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isExporting = false);
+    }
+  }
+
+  Future<void> _exportOfficialPdf({
+    required CaseRecord record,
+    required int? highTierLeftPercent,
+    required int highTierCount,
+    required List<CaseComment> topComments,
+  }) async {
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+    try {
+      await VerdictPdfService.instance.exportOfficialVerdictPdf(
+        record: record,
+        summaryText: _buildSummaryText(record),
+        highTierLeftPercent: highTierLeftPercent,
+        highTierCount: highTierCount,
+        topComments: topComments,
+        aiSummary: _aiSummary,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('공식 판결문 PDF 발급 실패: $e')),
       );
     } finally {
       if (mounted) setState(() => _isExporting = false);
@@ -468,6 +496,36 @@ class _VerdictReportPageState extends State<VerdictReportPage> {
                               ),
                             ),
                           const SizedBox(height: 16),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.tonalIcon(
+                              onPressed: _isExporting
+                                  ? null
+                                  : () => _exportOfficialPdf(
+                                        record: record,
+                                        highTierLeftPercent:
+                                            highTierLeftPercent,
+                                        highTierCount: highTierVotes.length,
+                                        topComments: topComments,
+                                      ),
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size.fromHeight(46),
+                              ),
+                              icon: const Icon(
+                                Icons.picture_as_pdf_rounded,
+                                size: 19,
+                              ),
+                              label: Text(
+                                _isExporting
+                                    ? '판결문 생성 중...'
+                                    : '겜문철 공식 판결문 PDF 발급',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
                           Row(
                             children: [
                               Expanded(

@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../models/avatar_config.dart';
 import '../models/shop_item.dart';
+import '../services/avatar_cache_service.dart';
 import '../services/user_service.dart';
-import '../theme/app_colors.dart';
+import 'custom_avatar_view.dart';
 
 class _BorderTierStyle {
   const _BorderTierStyle({
@@ -100,12 +102,13 @@ class _BorderTierStyle {
   }
 }
 
-/// 롤 스타일의 회전 광택(Shimmer)과 돌출 장식이 레벨에 따라 진화하는 프로필 아바타
+/// 롤 스타일의 회전 광택(Shimmer) 테두리 + 커스텀 SVG 아바타/사진 지원 아바타
 class LevelUserAvatar extends StatefulWidget {
   const LevelUserAvatar({
     super.key,
     required this.level,
     this.photoUrl,
+    this.avatarConfig,
     this.radius = 24,
     this.showEmblems = true,
     this.showLevelPill = false,
@@ -113,6 +116,7 @@ class LevelUserAvatar extends StatefulWidget {
 
   final int level;
   final String? photoUrl;
+  final AvatarConfig? avatarConfig;
   final double radius;
   final bool showEmblems;
   final bool showLevelPill;
@@ -146,6 +150,9 @@ class _LevelUserAvatarState extends State<LevelUserAvatar>
     final ringThickness = (widget.radius * 0.14).clamp(2.4, 5.0);
     final outerSize = (widget.radius + ringThickness) * 2;
     final hasPhoto = widget.photoUrl != null && widget.photoUrl!.isNotEmpty;
+    final preferCustomAvatar =
+        widget.avatarConfig?.useAsProfile == true || !hasPhoto;
+    final resolvedAvatar = widget.avatarConfig ?? const AvatarConfig();
     final showDecor = widget.showEmblems && widget.radius >= 16;
 
     return SizedBox(
@@ -206,20 +213,20 @@ class _LevelUserAvatarState extends State<LevelUserAvatar>
               ),
               padding: const EdgeInsets.all(1.5),
               child: ClipOval(
-                child: hasPhoto
+                child: (!preferCustomAvatar && hasPhoto)
                     ? Image.network(
                         widget.photoUrl!,
                         fit: BoxFit.cover,
                         width: widget.radius * 2,
                         height: widget.radius * 2,
-                        errorBuilder: (_, __, ___) => _FallbackAvatarBody(
-                          radius: widget.radius,
-                          accentColor: style.accentColor,
+                        errorBuilder: (_, __, ___) => CustomAvatarView(
+                          config: resolvedAvatar,
+                          size: widget.radius * 2,
                         ),
                       )
-                    : _FallbackAvatarBody(
-                        radius: widget.radius,
-                        accentColor: style.accentColor,
+                    : CustomAvatarView(
+                        config: resolvedAvatar,
+                        size: widget.radius * 2,
                       ),
               ),
             ),
@@ -305,32 +312,11 @@ class _SideWing extends StatelessWidget {
     return Transform.rotate(
       angle: isLeft ? -0.35 : 0.35,
       child: Icon(
-        isLeft ? Icons.keyboard_double_arrow_left_rounded : Icons.keyboard_double_arrow_right_rounded,
+        isLeft
+            ? Icons.keyboard_double_arrow_left_rounded
+            : Icons.keyboard_double_arrow_right_rounded,
         size: size,
         color: color,
-      ),
-    );
-  }
-}
-
-class _FallbackAvatarBody extends StatelessWidget {
-  const _FallbackAvatarBody({
-    required this.radius,
-    required this.accentColor,
-  });
-
-  final double radius;
-  final Color accentColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: AppColors.redPale,
-      alignment: Alignment.center,
-      child: Icon(
-        Icons.person_rounded,
-        size: radius * 1.15,
-        color: accentColor,
       ),
     );
   }
@@ -385,7 +371,7 @@ class UserTitleBadge extends StatelessWidget {
   }
 }
 
-/// uid만으로 실시간 프사 + 레벨 테두리를 구독해 표시하는 위젯 (토론·홈 카드용)
+/// uid만으로 실시간 커스텀 아바타/프사 + 레벨 테두리를 구독해 표시하는 위젯
 class LiveUserAvatar extends StatelessWidget {
   const LiveUserAvatar({
     super.key,
@@ -403,6 +389,7 @@ class LiveUserAvatar extends StatelessWidget {
     if (uid.isEmpty) {
       return LevelUserAvatar(level: 1, radius: radius, showEmblems: false);
     }
+    final cachedAvatar = AvatarCacheService.instance.getCached(uid);
     return StreamBuilder<UserProfile?>(
       stream: UserService.instance.watchUser(uid),
       builder: (context, snapshot) {
@@ -410,6 +397,7 @@ class LiveUserAvatar extends StatelessWidget {
         return LevelUserAvatar(
           level: user?.level ?? 1,
           photoUrl: user?.photoUrl,
+          avatarConfig: user?.avatarConfig ?? cachedAvatar,
           radius: radius,
           showEmblems: showEmblems,
         );
@@ -418,7 +406,7 @@ class LiveUserAvatar extends StatelessWidget {
   }
 }
 
-/// uid만으로 실시간 장착 칭호를 구독해 표시하는 위젯 (토론·사건 상세용)
+/// uid만으로 실시간 장착 칭호를 구독해 표시하는 위젯
 class LiveUserTitleBadge extends StatelessWidget {
   const LiveUserTitleBadge({
     super.key,

@@ -48,6 +48,7 @@ class DefaultFirebaseOptions {
     authDomain: 'flutter-teamproject-412d2.firebaseapp.com',
     storageBucket: 'flutter-teamproject-412d2.firebasestorage.app',
     measurementId: 'G-8RV6S2GDPT',
+    databaseURL: 'https://flutter-teamproject-412d2-default-rtdb.firebaseio.com/',
   );
 
   static const FirebaseOptions android = FirebaseOptions(
