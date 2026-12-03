@@ -9,21 +9,32 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../models/avatar_config.dart';
 import '../services/plaza_service.dart';
 
+/// 법정 광장 인터랙션 도구 종류
+enum PlazaTool { normal, hammer, snowball, stone }
+
 /// Flame 기반 2D 실시간 대법정 광장 게임 엔진
 class CourtroomPlazaGame extends FlameGame with TapCallbacks {
   CourtroomPlazaGame({
     required this.myUid,
     required this.onMoveSelf,
     required this.onTapOtherAvatar,
+    this.onUseToolOnAvatar,
   });
+
+  static const String airTargetId = '__air__';
 
   final String myUid;
   final void Function(double nx, double ny) onMoveSelf;
   final void Function(String uid, String nickname) onTapOtherAvatar;
+  final void Function(String targetUid, PlazaTool tool)? onUseToolOnAvatar;
+
+  PlazaTool activeTool = PlazaTool.normal;
 
   final Map<String, _PlazaAvatarComponent> _avatars = {};
+  final Map<String, int> _processedActionMs = {};
   List<PlazaAvatarState> _pendingStates = const [];
   bool _isMountedReady = false;
+  bool _hasInitialSync = false;
 
   @override
   Color backgroundColor() => const Color(0xFF231610);
@@ -38,12 +49,34 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
     }
   }
 
+  /// 내 캐릭터와 가장 가까운 다른 배심원 UID 반환 (혼자 있으면 null)
+  String? findNearestOtherAvatarUid() {
+    final mine = _avatars[myUid];
+    if (mine == null) return null;
+
+    String? bestUid;
+    double bestDistSq = double.infinity;
+    for (final avatar in _avatars.values) {
+      if (avatar.uid == myUid) continue;
+      final dx = avatar.position.x - mine.position.x;
+      final dy = avatar.position.y - mine.position.y;
+      final distSq = dx * dx + dy * dy;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestUid = avatar.uid;
+      }
+    }
+    return bestUid;
+  }
+
   /// 외부 스트림에서 내려온 아바타 목록을 Flame 월드에 동기화
   void syncAvatars(List<PlazaAvatarState> states) {
     _pendingStates = states;
     if (!_isMountedReady) return;
 
+    final now = DateTime.now().millisecondsSinceEpoch;
     final incomingIds = <String>{};
+
     for (final s in states) {
       incomingIds.add(s.uid);
       final existing = _avatars[s.uid];
@@ -57,7 +90,27 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
         _avatars[s.uid] = comp;
         add(comp);
       }
+
+      // 새로 들어온 액션 이벤트 감지 및 1회 재생
+      final actType = s.actionType;
+      final targetUid = s.actionTargetUid;
+      final actMs = s.actionAtMs;
+      if (actType != null && targetUid != null && actMs != null) {
+        final prevMs = _processedActionMs[s.uid] ?? 0;
+        if (!_hasInitialSync) {
+          _processedActionMs[s.uid] = actMs;
+        } else if (actMs > prevMs && (now - actMs).abs() < 6000) {
+          _processedActionMs[s.uid] = actMs;
+          _spawnActionEffect(
+            actorUid: s.uid,
+            targetUid: targetUid,
+            actionType: actType,
+          );
+        }
+      }
     }
+
+    _hasInitialSync = true;
 
     final toRemove = _avatars.keys
         .where((uid) => !incomingIds.contains(uid))
@@ -65,7 +118,75 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
     for (final uid in toRemove) {
       final comp = _avatars.remove(uid);
       comp?.removeFromParent();
+      _processedActionMs.remove(uid);
     }
+  }
+
+  /// 로컬에서 액션을 즉시 발동하고 스트림 중복 재생 방지용 타임스탬프 기록
+  void triggerAction({
+    required String actorUid,
+    required String targetUid,
+    required String actionType,
+    required int actionAtMs,
+  }) {
+    _processedActionMs[actorUid] = actionAtMs;
+    _spawnActionEffect(
+      actorUid: actorUid,
+      targetUid: targetUid,
+      actionType: actionType,
+    );
+  }
+
+  void _spawnActionEffect({
+    required String actorUid,
+    required String targetUid,
+    required String actionType,
+  }) {
+    if (!_isMountedReady || size.x <= 0 || size.y <= 0) return;
+    final actor = _avatars[actorUid];
+    if (actor == null) return;
+
+    final isAirAction = targetUid == airTargetId;
+    final target = isAirAction ? null : _avatars[targetUid];
+    if (!isAirAction && target == null) return;
+
+    final facingRight = target != null
+        ? target.position.x >= actor.position.x
+        : actor.position.x < size.x * 0.5;
+    final dir = facingRight ? 1.0 : -1.0;
+
+    if (actionType == 'hammer') {
+      // 아바타가 손에 든 뿅망치를 직접 휘두르는 근접 스윙 애니메이션 실행
+      actor.startHammerSwing(target: target, facingDir: dir);
+    } else if (actionType == 'snowball' || actionType == 'stone') {
+      final start = Vector2(actor.position.x, actor.position.y - 28);
+      if (target != null) {
+        add(
+          _ProjectileEffect(
+            startPos: start,
+            target: target,
+            kind: actionType,
+          )..priority = 900,
+        );
+      } else {
+        final landSpot = Vector2(
+          (actor.position.x + dir * 115).clamp(size.x * 0.12, size.x * 0.88),
+          (actor.position.y - 26).clamp(size.y * 0.36, size.y * 0.86),
+        );
+        add(
+          _ProjectileEffect(
+            startPos: start,
+            fallbackPos: landSpot,
+            kind: actionType,
+          )..priority = 900,
+        );
+      }
+    }
+  }
+
+  /// 타격 순간 깔끔한 충격파 + 스파크 파티클 생성 (텍스트 없음)
+  void spawnImpactBurst(Vector2 pos, {Color color = const Color(0xFFFDE047)}) {
+    add(_ImpactBurstEffect(position: pos, color: color)..priority = 950);
   }
 
   /// 내 아바타 즉시 이동 (네트워크 응답 전 낙관적 반영)
@@ -84,11 +205,17 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
     if (size.x <= 0 || size.y <= 0) return;
     final tapPos = event.canvasPosition;
 
-    // 1) 앞쪽(y가 큰) 아바타부터 히트 테스트 → 다른 유저 탭 시 미니 프로필 오픈
+    // 1) 앞쪽(y가 큰) 아바타부터 히트 테스트
+    //    - 나를 터치하면 항상 내 프로필 시트 오픈
+    //    - 다른 배심원을 도구 장착 상태에서 터치하면 해당 상대를 직접 타격/투척
     final sorted = _avatars.values.toList()
       ..sort((a, b) => b.position.y.compareTo(a.position.y));
     for (final avatar in sorted) {
       if (avatar.containsPointCanvas(tapPos)) {
+        if (activeTool != PlazaTool.normal && avatar.uid != myUid) {
+          onUseToolOnAvatar?.call(avatar.uid, activeTool);
+          return;
+        }
         onTapOtherAvatar(avatar.uid, avatar.nickname);
         return;
       }
@@ -133,7 +260,6 @@ class _CourtroomFloorComponent extends Component
         ).createShader(wallRect),
     );
 
-    // 벽면 웨인스코팅(세로 원목 몰딩)
     final moldingPaint = Paint()
       ..color = const Color(0xFF1F120C).withValues(alpha: 0.45)
       ..strokeWidth = 1.2;
@@ -141,7 +267,6 @@ class _CourtroomFloorComponent extends Component
     for (double x = panelSpacing; x < w; x += panelSpacing) {
       canvas.drawLine(Offset(x, 0), Offset(x, wallH), moldingPaint);
     }
-    // 벽면 하단 걸레받이 몰딩
     canvas.drawRect(
       Rect.fromLTWH(0, wallH - 5, w, 5),
       Paint()..color = const Color(0xFF5A3724),
@@ -163,7 +288,6 @@ class _CourtroomFloorComponent extends Component
         ).createShader(floorRect),
     );
 
-    // 마룻바닥 나뭇결 판자 라인
     const plankH = 22.0;
     final plankLinePaint = Paint()
       ..color = const Color(0xFF1B100A).withValues(alpha: 0.34)
@@ -175,14 +299,14 @@ class _CourtroomFloorComponent extends Component
     for (double y = wallH + plankH; y < h; y += plankH) {
       canvas.drawLine(Offset(0, y), Offset(w, y), plankLinePaint);
       canvas.drawLine(Offset(0, y + 1), Offset(w, y + 1), plankHighlightPaint);
-      final stagger = (rowIdx.isEven ? 0.0 : 34.0);
+      final stagger = rowIdx.isEven ? 0.0 : 34.0;
       for (double x = stagger + 54; x < w; x += 72) {
         canvas.drawLine(Offset(x, y - plankH), Offset(x, y), plankLinePaint);
       }
       rowIdx++;
     }
 
-    // 4) 중앙 버건디·골드 레드 카펫 러너 (재판장 단상에서 하단 입구까지)
+    // 4) 중앙 버건디·골드 레드 카펫 러너
     final carpetW = (w * 0.24).clamp(76.0, 124.0);
     final carpetLeft = (w - carpetW) * 0.5;
     final carpetRect = Rect.fromLTWH(carpetLeft, wallH, carpetW, h - wallH);
@@ -199,7 +323,6 @@ class _CourtroomFloorComponent extends Component
           ],
         ).createShader(carpetRect),
     );
-    // 카펫 양쪽 황금 테두리
     final goldTrimPaint = Paint()
       ..color = const Color(0xFFD99B38).withValues(alpha: 0.85)
       ..strokeWidth = 2.0;
@@ -214,7 +337,7 @@ class _CourtroomFloorComponent extends Component
       goldTrimPaint,
     );
 
-    // 5) 좌/우 원목 변론대 (상단 단상 양옆에 단정하게 배치)
+    // 5) 좌/우 원목 변론대
     final sideDeskW = (w * 0.17).clamp(46.0, 82.0);
     const sideDeskH = 18.0;
     _drawMiniWoodenDesk(
@@ -226,17 +349,16 @@ class _CourtroomFloorComponent extends Component
       Rect.fromLTWH(w * 0.94 - sideDeskW, wallH + 6, sideDeskW, sideDeskH),
     );
 
-    // 6) 방청석 / 배심원 플로어 경계 원목 난간 (중앙 레드 카펫 통로 개방)
+    // 6) 방청석 / 배심원 플로어 경계 원목 난간
     _drawWoodenRailing(canvas, 12, carpetLeft - 10, railY);
     _drawWoodenRailing(canvas, carpetLeft + carpetW + 10, w - 12, railY);
 
-    // 7) 상단 중앙 마호가니 재판장 단상 (Judge's Bench)
+    // 7) 상단 중앙 마호가니 재판장 단상
     final benchW = (w * 0.48).clamp(166.0, 260.0);
     final benchH = (wallH * 0.70).clamp(40.0, 62.0);
     final benchLeft = (w - benchW) * 0.5;
     final benchTop = wallH - benchH + 14;
 
-    // 재판장 등받이 가죽 의자 (단상 뒤쪽 중앙)
     final chairRect = RRect.fromRectAndRadius(
       Rect.fromCenter(
         center: Offset(w * 0.5, benchTop - 4),
@@ -257,7 +379,6 @@ class _CourtroomFloorComponent extends Component
         ..strokeWidth = 1.4,
     );
 
-    // 단상 그림자
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(benchLeft - 3, benchTop + 6, benchW + 6, benchH),
@@ -266,7 +387,6 @@ class _CourtroomFloorComponent extends Component
       Paint()..color = Colors.black.withValues(alpha: 0.35),
     );
 
-    // 단상 본체
     final benchRect = RRect.fromRectAndRadius(
       Rect.fromLTWH(benchLeft, benchTop, benchW, benchH),
       const Radius.circular(6),
@@ -280,7 +400,6 @@ class _CourtroomFloorComponent extends Component
           colors: [Color(0xFF6B3C22), Color(0xFF472514)],
         ).createShader(benchRect.outerRect),
     );
-    // 단상 상판 턱 (밝은 원목 하이라이트)
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(benchLeft - 4, benchTop - 2, benchW + 8, 9),
@@ -288,7 +407,6 @@ class _CourtroomFloorComponent extends Component
       ),
       Paint()..color = const Color(0xFF8C5332),
     );
-    // 단상 전면 원목 장식 프레임
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(benchLeft + 8, benchTop + 11, benchW - 16, benchH - 17),
@@ -300,7 +418,6 @@ class _CourtroomFloorComponent extends Component
         ..strokeWidth = 1.2,
     );
 
-    // 단상 위 작은 판사봉 & 받침대 (오른쪽 상판)
     final gavelX = benchLeft + benchW - 26;
     final gavelY = benchTop + 1;
     canvas.drawOval(
@@ -317,13 +434,16 @@ class _CourtroomFloorComponent extends Component
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset(gavelX + 2, gavelY - 5), width: 9, height: 5),
+        Rect.fromCenter(
+          center: Offset(gavelX + 2, gavelY - 5),
+          width: 9,
+          height: 5,
+        ),
         const Radius.circular(1.5),
       ),
       Paint()..color = const Color(0xFFD99B38),
     );
 
-    // 단상 중앙 황금 현판 텍스트
     _drawCenteredText(
       canvas,
       '⚖️ 겜문철 대법정',
@@ -336,7 +456,6 @@ class _CourtroomFloorComponent extends Component
       ),
     );
 
-    // 8) 천장 중앙 은은한 법정 스포트라이트 비네팅
     final lightRect = Rect.fromLTWH(0, 0, w, h);
     canvas.drawRect(
       lightRect,
@@ -359,7 +478,6 @@ class _CourtroomFloorComponent extends Component
     required double x,
     required double wallH,
   }) {
-    // 기둥 본체
     final pillarRect = Rect.fromLTWH(x - 8, 0, 16, wallH);
     canvas.drawRect(
       pillarRect,
@@ -368,7 +486,6 @@ class _CourtroomFloorComponent extends Component
           colors: [Color(0xFF4A3122), Color(0xFF6B4834), Color(0xFF3E271A)],
         ).createShader(pillarRect),
     );
-    // 벽등 온기 글로우
     final lampCenter = Offset(x, wallH * 0.42);
     canvas.drawCircle(
       lampCenter,
@@ -390,7 +507,10 @@ class _CourtroomFloorComponent extends Component
 
   void _drawMiniWoodenDesk(Canvas canvas, Rect rect) {
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect.shift(const Offset(0, 3)), const Radius.circular(4)),
+      RRect.fromRectAndRadius(
+        rect.shift(const Offset(0, 3)),
+        const Radius.circular(4),
+      ),
       Paint()..color = Colors.black.withValues(alpha: 0.25),
     );
     canvas.drawRRect(
@@ -408,7 +528,6 @@ class _CourtroomFloorComponent extends Component
 
   void _drawWoodenRailing(Canvas canvas, double startX, double endX, double y) {
     if (endX - startX < 18) return;
-    // 바닥 그림자
     canvas.drawLine(
       Offset(startX, y + 6),
       Offset(endX, y + 6),
@@ -416,7 +535,6 @@ class _CourtroomFloorComponent extends Component
         ..color = Colors.black.withValues(alpha: 0.25)
         ..strokeWidth = 3,
     );
-    // 난간 기둥
     final postPaint = Paint()
       ..color = const Color(0xFF6E4127)
       ..strokeWidth = 4
@@ -424,7 +542,6 @@ class _CourtroomFloorComponent extends Component
     for (double x = startX + 6; x <= endX - 6; x += 26) {
       canvas.drawLine(Offset(x, y - 3), Offset(x, y + 5), postPaint);
     }
-    // 상단 가로 난간봉
     canvas.drawLine(
       Offset(startX, y - 3),
       Offset(endX, y - 3),
@@ -433,7 +550,6 @@ class _CourtroomFloorComponent extends Component
         ..strokeWidth = 4.5
         ..strokeCap = StrokeCap.round,
     );
-    // 황금 장식 끝단
     canvas.drawCircle(
       Offset(endX, y - 3),
       3.5,
@@ -489,7 +605,172 @@ class _TapRippleComponent extends PositionComponent {
   }
 }
 
-/// 개별 배심원 2D 아바타 컴포넌트 (전신 SVG + 레벨 티어 링 + 이동 보간 + 임시 말풍선)
+/// 타격 순간 퍼지는 깔끔한 충격파 & 스파크 파티클 (텍스트 없음)
+class _ImpactBurstEffect extends PositionComponent {
+  _ImpactBurstEffect({
+    required super.position,
+    required this.color,
+  });
+
+  final Color color;
+  double _elapsed = 0;
+  static const _duration = 0.42;
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _elapsed += dt;
+    if (_elapsed >= _duration) {
+      removeFromParent();
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final t = (_elapsed / _duration).clamp(0.0, 1.0);
+    final opacity = (1.0 - t).clamp(0.0, 1.0);
+
+    // 충격파 링
+    canvas.drawCircle(
+      Offset.zero,
+      7 + t * 22,
+      Paint()
+        ..color = color.withValues(alpha: opacity * 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2 * (1 - t * 0.5),
+    );
+
+    // 6방향 스파크 점
+    for (var i = 0; i < 6; i++) {
+      final angle = (math.pi * 2 / 6) * i + 0.25;
+      final dist = 6 + t * 24;
+      final px = math.cos(angle) * dist;
+      final py = math.sin(angle) * dist;
+      canvas.drawCircle(
+        Offset(px, py),
+        2.6 * (1 - t * 0.6),
+        Paint()..color = color.withValues(alpha: opacity),
+      );
+    }
+  }
+}
+
+/// ❄️ 눈덩이 / 🪨 돌멩이 포물선 투척 및 명중 파편 컴포넌트 (텍스트 없음)
+class _ProjectileEffect extends Component {
+  _ProjectileEffect({
+    required this.startPos,
+    required this.kind,
+    this.target,
+    this.fallbackPos,
+  }) : assert(target != null || fallbackPos != null);
+
+  final Vector2 startPos;
+  final _PlazaAvatarComponent? target;
+  final Vector2? fallbackPos;
+  final String kind; // 'snowball' | 'stone'
+
+  double _elapsed = 0;
+  bool _impactTriggered = false;
+
+  static const _flightDuration = 0.42;
+  static const _burstDuration = 0.42;
+  static const _totalDuration = _flightDuration + _burstDuration;
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _elapsed += dt;
+    if (_elapsed >= _flightDuration && !_impactTriggered) {
+      _impactTriggered = true;
+      if (target != null && target!.isMounted) {
+        target!.applyHitReaction(kind);
+      }
+    }
+    if (_elapsed >= _totalDuration) {
+      removeFromParent();
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final targetCenter = target != null
+        ? Offset(target!.position.x, target!.position.y - 28)
+        : Offset(fallbackPos!.x, fallbackPos!.y);
+    final isSnow = kind == 'snowball';
+
+    if (_elapsed < _flightDuration) {
+      final t = (_elapsed / _flightDuration).clamp(0.0, 1.0);
+      final x = ui.lerpDouble(startPos.x, targetCenter.dx, t)!;
+      final linearY = ui.lerpDouble(startPos.y, targetCenter.dy, t)!;
+      final arcY = linearY - math.sin(t * math.pi) * 44;
+      final cur = Offset(x, arcY);
+
+      if (isSnow) {
+        canvas.drawCircle(
+          cur,
+          9,
+          Paint()..color = const Color(0xFFBAE6FD).withValues(alpha: 0.55),
+        );
+        canvas.drawCircle(
+          cur,
+          6.5,
+          Paint()..color = Colors.white,
+        );
+      } else {
+        canvas.save();
+        canvas.translate(cur.dx, cur.dy);
+        canvas.rotate(t * 10);
+        final rockPath = ui.Path()
+          ..moveTo(-7, -2)
+          ..lineTo(-2, -7)
+          ..lineTo(6, -5)
+          ..lineTo(8, 3)
+          ..lineTo(1, 7)
+          ..lineTo(-6, 5)
+          ..close();
+        canvas.drawPath(rockPath, Paint()..color = const Color(0xFF94A3B8));
+        canvas.drawPath(
+          rockPath,
+          Paint()
+            ..color = const Color(0xFF334155)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+        canvas.restore();
+      }
+    } else {
+      // 명중 시 깔끔한 파편 & 충격 링만 표시
+      final bt = ((_elapsed - _flightDuration) / _burstDuration).clamp(0.0, 1.0);
+      final opacity = (1.0 - bt).clamp(0.0, 1.0);
+      final particleColor = isSnow ? Colors.white : const Color(0xFFCBD5E1);
+      final ringColor =
+          isSnow ? const Color(0xFF7DD3FC) : const Color(0xFF94A3B8);
+
+      canvas.drawCircle(
+        targetCenter,
+        6 + bt * 18,
+        Paint()
+          ..color = ringColor.withValues(alpha: opacity * 0.7)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8 * (1 - bt * 0.5),
+      );
+
+      for (var i = 0; i < 8; i++) {
+        final angle = (math.pi * 2 / 8) * i + 0.3;
+        final dist = 6 + bt * 26;
+        final px = targetCenter.dx + math.cos(angle) * dist;
+        final py = targetCenter.dy + math.sin(angle) * dist + bt * 8;
+        canvas.drawCircle(
+          Offset(px, py),
+          isSnow ? 3.2 * (1 - bt * 0.5) : 2.8 * (1 - bt * 0.5),
+          Paint()..color = particleColor.withValues(alpha: opacity),
+        );
+      }
+    }
+  }
+}
+
+/// 개별 배심원 2D 아바타 컴포넌트 (전신 SVG + 직접 뿅망치 스윙 + 이동 보간 + 말풍선 + 피격 리액션)
 class _PlazaAvatarComponent extends PositionComponent
     with HasGameReference<CourtroomPlazaGame> {
   _PlazaAvatarComponent({
@@ -510,11 +791,24 @@ class _PlazaAvatarComponent extends PositionComponent
   double _targetNy;
 
   double _animTime = 0;
+  double _hitTimer = 0;
+  String _lastHitType = '';
   bool _isMoving = false;
   bool _isRemoved = false;
   int _loadGen = 0;
   AvatarConfig? _loadedConfig;
   PictureInfo? _pictureInfo;
+
+  // 손에 든 뿅망치 직접 휘두르기 애니메이션 상태
+  double _swingElapsed = 0;
+  double _swingDuration = 0;
+  double _swingFacing = -1.0; // -1.0: 좌측 스윙, +1.0: 우측 스윙
+  bool _swingImpactFired = false;
+  _PlazaAvatarComponent? _swingTarget;
+  Offset _lungeOffset = Offset.zero;
+
+  bool get _isSwingingHammer =>
+      _swingDuration > 0 && _swingElapsed < _swingDuration;
 
   String get uid => _state.uid;
   String get nickname => _state.nickname;
@@ -540,6 +834,7 @@ class _PlazaAvatarComponent extends PositionComponent
   @override
   void onRemove() {
     _isRemoved = true;
+    _swingTarget = null;
     _loadGen++;
     _pictureInfo?.picture.dispose();
     _pictureInfo = null;
@@ -555,6 +850,24 @@ class _PlazaAvatarComponent extends PositionComponent
     if (needReload) {
       unawaited(_loadAvatarPicture(next.avatarConfig));
     }
+  }
+
+  void applyHitReaction(String actionType) {
+    _hitTimer = 0.60;
+    _lastHitType = actionType;
+  }
+
+  /// 손에 든 뿅망치로 직접 내려찍는 모션 시작
+  void startHammerSwing({
+    _PlazaAvatarComponent? target,
+    required double facingDir,
+  }) {
+    _swingTarget = target;
+    _swingFacing = facingDir >= 0 ? 1.0 : -1.0;
+    _swingElapsed = 0;
+    _swingDuration = target != null ? 0.68 : 0.48;
+    _swingImpactFired = false;
+    _lungeOffset = Offset.zero;
   }
 
   void setTargetNormalized(double nx, double ny) {
@@ -605,13 +918,139 @@ class _PlazaAvatarComponent extends PositionComponent
   void _syncPixelPosition() {
     if (game.size.x <= 0 || game.size.y <= 0) return;
     position.setValues(_currentNx * game.size.x, _currentNy * game.size.y);
-    priority = position.y.round();
+    priority = _isSwingingHammer
+        ? (position.y + _lungeOffset.dy).round() + 30
+        : position.y.round();
+  }
+
+  void _updateHammerSwing(double dt) {
+    if (!_isSwingingHammer) {
+      _lungeOffset = Offset.zero;
+      return;
+    }
+
+    _swingElapsed += dt;
+    final target = _swingTarget;
+    final hasTarget = target != null && target.isMounted;
+
+    if (hasTarget) {
+      // 상대 옆 30px 지점까지 대시 → 내려찍기 → 제자리 복귀
+      final desiredX = target.position.x - _swingFacing * 30 - position.x;
+      final desiredY = target.position.y + 3 - position.y;
+      final totalT = (_swingElapsed / _swingDuration).clamp(0.0, 1.0);
+
+      double dashFactor;
+      if (totalT < 0.26) {
+        dashFactor = Curves.easeOutCubic.transform(totalT / 0.26);
+      } else if (totalT < 0.70) {
+        dashFactor = 1.0;
+      } else {
+        dashFactor =
+            1.0 - Curves.easeInOutCubic.transform((totalT - 0.70) / 0.30);
+      }
+      _lungeOffset = Offset(desiredX * dashFactor, desiredY * dashFactor);
+
+      // 정확히 망치가 내려찍히는 시점(0.42)에 타격 판정 및 충격파 생성
+      if (!_swingImpactFired && totalT >= 0.42) {
+        _swingImpactFired = true;
+        target.applyHitReaction('hammer');
+        game.spawnImpactBurst(
+          Vector2(target.position.x, target.position.y - 44),
+        );
+      }
+    } else {
+      // 혼자 테스트: 앞쪽으로 살짝 도약하며 힘차게 휘두르기
+      final totalT = (_swingElapsed / _swingDuration).clamp(0.0, 1.0);
+      final hop = math.sin(totalT * math.pi);
+      _lungeOffset = Offset(_swingFacing * 14 * hop, -5 * hop);
+
+      if (!_swingImpactFired && totalT >= 0.45) {
+        _swingImpactFired = true;
+        game.spawnImpactBurst(
+          Vector2(
+            position.x + _lungeOffset.dx + _swingFacing * 32,
+            position.y + _lungeOffset.dy - 24,
+          ),
+        );
+      }
+    }
+
+    if (_swingElapsed >= _swingDuration) {
+      _swingDuration = 0;
+      _swingElapsed = 0;
+      _swingTarget = null;
+      _lungeOffset = Offset.zero;
+    }
+  }
+
+  /// 현재 스윙 진행도에 따른 뿅망치 각도 및 모션 블러 강도 계산
+  ({double angle, double scale, double trailAlpha}) _hammerSwingPose() {
+    final t = (_swingElapsed / _swingDuration).clamp(0.0, 1.0);
+    if (_swingTarget != null) {
+      // 대시(0~0.26): 머리 뒤로 치켜들기 → 스윙(0.26~0.44): 빠르게 내려찍기 → 회수(0.44~1.0)
+      if (t < 0.26) {
+        final p = Curves.easeOut.transform(t / 0.26);
+        return (
+          angle: ui.lerpDouble(-0.35, 0.95, p)!,
+          scale: ui.lerpDouble(1.0, 1.25, p)!,
+          trailAlpha: 0.0,
+        );
+      } else if (t < 0.44) {
+        final p = Curves.easeInCubic.transform((t - 0.26) / 0.18);
+        return (
+          angle: ui.lerpDouble(0.95, -1.78, p)!,
+          scale: 1.32,
+          trailAlpha: math.sin(p * math.pi) * 0.75,
+        );
+      } else if (t < 0.68) {
+        final p = (t - 0.44) / 0.24;
+        return (
+          angle: ui.lerpDouble(-1.78, -1.45, p)!,
+          scale: ui.lerpDouble(1.32, 1.15, p)!,
+          trailAlpha: (1 - p) * 0.35,
+        );
+      } else {
+        final p = Curves.easeOut.transform((t - 0.68) / 0.32);
+        return (
+          angle: ui.lerpDouble(-1.45, -0.35, p)!,
+          scale: ui.lerpDouble(1.15, 1.0, p)!,
+          trailAlpha: 0.0,
+        );
+      }
+    } else {
+      // 혼자 테스트 스윙: 치켜들기(0~0.28) → 내려찍기(0.28~0.48) → 복귀(0.48~1.0)
+      if (t < 0.28) {
+        final p = Curves.easeOut.transform(t / 0.28);
+        return (
+          angle: ui.lerpDouble(-0.35, 0.95, p)!,
+          scale: ui.lerpDouble(1.0, 1.28, p)!,
+          trailAlpha: 0.0,
+        );
+      } else if (t < 0.48) {
+        final p = Curves.easeInCubic.transform((t - 0.28) / 0.20);
+        return (
+          angle: ui.lerpDouble(0.95, -1.78, p)!,
+          scale: 1.32,
+          trailAlpha: math.sin(p * math.pi) * 0.75,
+        );
+      } else {
+        final p = Curves.easeOut.transform((t - 0.48) / 0.52);
+        return (
+          angle: ui.lerpDouble(-1.78, -0.35, p)!,
+          scale: ui.lerpDouble(1.32, 1.0, p)!,
+          trailAlpha: (1 - p) * 0.25,
+        );
+      }
+    }
   }
 
   @override
   void update(double dt) {
     super.update(dt);
     _animTime += dt;
+    if (_hitTimer > 0) {
+      _hitTimer = (_hitTimer - dt).clamp(0.0, 1.0);
+    }
 
     final dx = _targetNx - _currentNx;
     final dy = _targetNy - _currentNy;
@@ -632,6 +1071,7 @@ class _PlazaAvatarComponent extends PositionComponent
       _isMoving = false;
     }
 
+    _updateHammerSwing(dt);
     _syncPixelPosition();
   }
 
@@ -639,7 +1079,10 @@ class _PlazaAvatarComponent extends PositionComponent
   void render(Canvas canvas) {
     final accentColor = _tierRingColor;
 
-    // 1) 발밑 자연스러운 바닥 그림자 & 레벨/본인 링
+    canvas.save();
+    canvas.translate(_lungeOffset.dx, _lungeOffset.dy);
+
+    // 1) 발밑 바닥 그림자 & 레벨/본인 링
     canvas.drawOval(
       Rect.fromCenter(center: const Offset(0, 1), width: 38, height: 13),
       Paint()..color = Colors.black.withValues(alpha: 0.34),
@@ -652,13 +1095,30 @@ class _PlazaAvatarComponent extends PositionComponent
         ..strokeWidth = isMe ? 2.2 : 1.4,
     );
 
-    // 2) 걷기 바운스 / 대기 호흡 오프셋
+    // 2) 걷기 바운스 / 대기 호흡 / 피격 흔들림 계산
     final bobY = _isMoving
         ? -math.sin(_animTime * 16).abs() * 5.5
         : math.sin(_animTime * 2.8) * 1.4;
 
-    // 3) 전신 SVG 캐릭터 렌더링
+    var shakeX = 0.0;
+    var scaleX = 1.0;
+    var scaleY = 1.0;
+    if (_hitTimer > 0) {
+      if (_lastHitType == 'hammer') {
+        final squash = math.sin((_hitTimer / 0.60) * math.pi) * 0.28;
+        scaleY = 1.0 - squash;
+        scaleX = 1.0 + squash * 0.7;
+      } else {
+        shakeX = math.sin(_hitTimer * 52) * 5.0 * (_hitTimer / 0.60);
+      }
+    }
+
+    // 3) 전신 SVG 캐릭터 + 손에 든 도구 렌더링
     final info = _pictureInfo;
+    canvas.save();
+    canvas.translate(shakeX, 0);
+    canvas.scale(scaleX, scaleY);
+
     if (info != null && info.size.width > 0 && info.size.height > 0) {
       canvas.save();
       canvas.translate(
@@ -672,7 +1132,6 @@ class _PlazaAvatarComponent extends PositionComponent
       canvas.drawPicture(info.picture);
       canvas.restore();
     } else {
-      // 디코딩 직전의 짧은 프레임용 실루엣
       canvas.drawCircle(
         Offset(0, -34 + bobY),
         10,
@@ -689,6 +1148,27 @@ class _PlazaAvatarComponent extends PositionComponent
         ),
         Paint()..color = accentColor.withValues(alpha: 0.85),
       );
+    }
+
+    if (_isSwingingHammer) {
+      _drawSwingingHammer(canvas, bobY);
+    } else if (isMe && game.activeTool != PlazaTool.normal) {
+      _drawHeldTool(canvas, game.activeTool, bobY);
+    }
+    canvas.restore();
+
+    // 뿅망치 피격 시 머리 위 어지럼 별 회전
+    if (_hitTimer > 0 && _lastHitType == 'hammer') {
+      for (var i = 0; i < 3; i++) {
+        final angle = _animTime * 9 + (math.pi * 2 / 3) * i;
+        final sx = math.cos(angle) * 15;
+        final sy = -_avatarHeight - 4 + math.sin(angle) * 4;
+        canvas.drawCircle(
+          Offset(sx, sy),
+          2.6,
+          Paint()..color = const Color(0xFFFDE047),
+        );
+      }
     }
 
     // 4) 발밑 닉네임 태그
@@ -741,6 +1221,117 @@ class _PlazaAvatarComponent extends PositionComponent
         borderColor: accentColor,
       );
     }
+
+    canvas.restore();
+  }
+
+  /// 손에 든 뿅망치를 직접 치켜들어 내려찍는 그래픽 + 스윙 모션 호
+  void _drawSwingingHammer(Canvas canvas, double bobY) {
+    final pose = _hammerSwingPose();
+
+    canvas.save();
+    if (_swingFacing > 0) {
+      canvas.scale(-1, 1);
+    }
+
+    // 스윙 시 궤적 모션 호
+    if (pose.trailAlpha > 0.02) {
+      canvas.drawArc(
+        Rect.fromCircle(center: Offset(-16, -22 + bobY), radius: 28),
+        -math.pi * 0.92,
+        math.pi * 0.65,
+        false,
+        Paint()
+          ..color = const Color(0xFFFDE047).withValues(alpha: pose.trailAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4.5
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    canvas.translate(-16, -20 + bobY);
+    canvas.rotate(pose.angle);
+    canvas.scale(pose.scale, pose.scale);
+    _paintHammerGeometry(canvas);
+    canvas.restore();
+  }
+
+  void _paintHammerGeometry(Canvas canvas) {
+    // 손잡이
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(-2.2, -16, 4.4, 20),
+        const Radius.circular(2.2),
+      ),
+      Paint()..color = const Color(0xFFFACC15),
+    );
+    // 뿅망치 빨간 헤드 + 노란 띠
+    final head = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-12, -25, 24, 12),
+      const Radius.circular(4.5),
+    );
+    canvas.drawRRect(head, Paint()..color = const Color(0xFFEF4444));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(-4, -25, 8, 12),
+        const Radius.circular(1.5),
+      ),
+      Paint()..color = const Color(0xFFFDE047),
+    );
+    canvas.drawRRect(
+      head,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.78)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+  }
+
+  void _drawHeldTool(Canvas canvas, PlazaTool tool, double bobY) {
+    final sway = math.sin(_animTime * 4.5) * 0.08;
+
+    canvas.save();
+    canvas.translate(-18, -17 + bobY);
+    canvas.rotate(-0.35 + sway);
+
+    if (tool == PlazaTool.hammer) {
+      _paintHammerGeometry(canvas);
+    } else if (tool == PlazaTool.snowball) {
+      canvas.drawCircle(
+        const Offset(0, -3),
+        8.5,
+        Paint()..color = const Color(0xFF7DD3FC).withValues(alpha: 0.45),
+      );
+      canvas.drawCircle(
+        const Offset(0, -3),
+        6.2,
+        Paint()..color = Colors.white,
+      );
+      canvas.drawCircle(
+        const Offset(-2, -5),
+        1.8,
+        Paint()..color = const Color(0xFFE0F2FE),
+      );
+    } else if (tool == PlazaTool.stone) {
+      final rockPath = ui.Path()
+        ..moveTo(-6, -2)
+        ..lineTo(-2, -7)
+        ..lineTo(5, -5)
+        ..lineTo(7, 2)
+        ..lineTo(1, 5)
+        ..lineTo(-5, 4)
+        ..close();
+      canvas.drawPath(rockPath, Paint()..color = const Color(0xFF94A3B8));
+      canvas.drawPath(
+        rockPath,
+        Paint()
+          ..color = const Color(0xFF334155)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.3,
+      );
+    }
+
+    canvas.restore();
   }
 
   void _drawSpeechBubble(

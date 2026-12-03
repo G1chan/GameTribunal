@@ -20,7 +20,7 @@ class CourtroomPlazaController {
 
 /// A안(반블라인드) 2D 대법정 광장 위젯:
 /// - 투표 전에는 블라인드 잠금 카드를 표시
-/// - 투표 완료(또는 마감) 시 Flame 2D 원목 대법정 광장 + 실시간 아바타 이동 + 말풍선 오픈
+/// - 투표 완료(또는 마감) 시 Flame 2D 원목 대법정 광장 + 실시간 이동 + 말풍선 + 장난감/투척 인터랙션
 class CourtroomPlazaWidget extends StatefulWidget {
   const CourtroomPlazaWidget({
     super.key,
@@ -37,7 +37,7 @@ class CourtroomPlazaWidget extends StatefulWidget {
 
   final String caseId;
   final bool isUnlocked;
-  final String? mySide; // 하위 호환용
+  final String? mySide;
   final CourtroomPlazaController? controller;
   final Future<bool> Function(String text)? onPostAsComment;
   final double height;
@@ -58,6 +58,13 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
     '다시 돌려봐요',
   ];
 
+  static const _toolItems = [
+    (tool: PlazaTool.normal, label: '🚶 기본'),
+    (tool: PlazaTool.hammer, label: '🔨 뿅망치'),
+    (tool: PlazaTool.snowball, label: '❄️ 눈덩이'),
+    (tool: PlazaTool.stone, label: '🪨 돌멩이'),
+  ];
+
   final _shoutController = TextEditingController();
 
   CourtroomPlazaGame? _game;
@@ -66,10 +73,12 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
 
   late List<PlazaAvatarState> _latestAvatars = List.of(widget.initialAvatars);
   UserProfile? _myProfile;
+  PlazaTool _selectedTool = PlazaTool.normal;
   bool _joined = false;
   bool _postAlsoToComments = false;
   bool _isSendingShout = false;
   DateTime _lastMoveSent = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastActionSent = DateTime.fromMillisecondsSinceEpoch(0);
 
   String? get _uid => AuthService.instance.currentUser?.uid;
 
@@ -123,7 +132,8 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
           fallbackNickname: targetNick,
         );
       },
-    );
+      onUseToolOnAvatar: _handleUseToolOnAvatar,
+    )..activeTool = _selectedTool;
 
     if (_latestAvatars.isNotEmpty) {
       _game!.syncAvatars(_latestAvatars);
@@ -153,7 +163,6 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
             (prevAvatar != profile.avatarConfig ||
                 prevNick != profile.nickname ||
                 prevLevel != profile.level)) {
-          // 꾸미기 후 위치는 그대로 유지하고 외형만 갱신
           unawaited(
             PlazaService.instance.updateAvatarAppearance(
               caseId: widget.caseId,
@@ -186,6 +195,54 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
       _game?.syncAvatars(_latestAvatars);
       setState(() {});
     }
+  }
+
+  void _selectTool(PlazaTool tool) {
+    setState(() => _selectedTool = tool);
+    _game?.activeTool = tool;
+  }
+
+  /// 단일 액션 버튼 클릭: 다른 배심원이 있으면 가장 가까운 상대를 조준, 혼자면 앞쪽으로 발동
+  void _triggerActionButton() {
+    if (_selectedTool == PlazaTool.normal) return;
+    final targetUid =
+        _game?.findNearestOtherAvatarUid() ?? CourtroomPlazaGame.airTargetId;
+    _handleUseToolOnAvatar(targetUid, _selectedTool);
+  }
+
+  void _handleUseToolOnAvatar(String targetUid, PlazaTool tool) {
+    final uid = _uid;
+    if (uid == null || tool == PlazaTool.normal) return;
+
+    final now = DateTime.now();
+    if (now.difference(_lastActionSent).inMilliseconds < 650) return;
+    _lastActionSent = now;
+
+    final nowMs = now.millisecondsSinceEpoch;
+    final actionType = tool.name;
+
+    _game?.triggerAction(
+      actorUid: uid,
+      targetUid: targetUid,
+      actionType: actionType,
+      actionAtMs: nowMs,
+    );
+
+    if (tool == PlazaTool.hammer) {
+      unawaited(SoundEffectService.instance.playBonk());
+    } else {
+      unawaited(SoundEffectService.instance.playThrow());
+    }
+
+    unawaited(
+      PlazaService.instance.sendAction(
+        caseId: widget.caseId,
+        uid: uid,
+        actionType: actionType,
+        targetUid: targetUid,
+        actionAtMs: nowMs,
+      ),
+    );
   }
 
   void _handleMoveSelf(double nx, double ny) {
@@ -309,6 +366,20 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
           : const Center(child: CircularProgressIndicator()),
     );
 
+    final hintText = switch (_selectedTool) {
+      PlazaTool.normal => '바닥 터치: 이동 · 캐릭터 터치: 프로필 확인',
+      PlazaTool.hammer => '오른쪽 [때리기] 버튼 또는 다른 배심원을 터치하세요',
+      PlazaTool.snowball => '오른쪽 [던지기] 버튼 또는 다른 배심원을 터치하세요',
+      PlazaTool.stone => '오른쪽 [던지기] 버튼 또는 다른 배심원을 터치하세요',
+    };
+
+    final actionButtonLabel = switch (_selectedTool) {
+      PlazaTool.normal => '액션',
+      PlazaTool.hammer => '🔨 때리기',
+      PlazaTool.snowball => '❄️ 던지기',
+      PlazaTool.stone => '🪨 던지기',
+    };
+
     return Container(
       decoration: BoxDecoration(
         color: context.surfaceColor,
@@ -389,7 +460,7 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
             ),
           ),
 
-          // Flame 2D 원목 대법정 캔버스 (전체화면에서는 Expanded로 자동 맞춤 → 오버플로우 방지)
+          // Flame 2D 원목 대법정 캔버스
           if (widget.isFullscreen)
             Expanded(
               child: Padding(
@@ -414,14 +485,24 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
                 Icon(
                   Icons.touch_app_rounded,
                   size: 14,
-                  color: context.mutedColor,
+                  color: _selectedTool == PlazaTool.normal
+                      ? context.mutedColor
+                      : AppColors.red,
                 ),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    '바닥을 터치해 이동 · 배심원을 터치하면 프로필 확인',
+                    hintText,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: context.mutedColor, fontSize: 11),
+                    style: TextStyle(
+                      color: _selectedTool == PlazaTool.normal
+                          ? context.mutedColor
+                          : AppColors.red,
+                      fontSize: 11,
+                      fontWeight: _selectedTool == PlazaTool.normal
+                          ? FontWeight.normal
+                          : FontWeight.w800,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -443,9 +524,67 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
             ),
           ),
 
+          // 장난감 선택 칩 + 우측 고정 실행 버튼 (혼자서도 바로 테스트 가능)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _toolItems.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 6),
+                      itemBuilder: (_, index) {
+                        final item = _toolItems[index];
+                        final active = _selectedTool == item.tool;
+                        return ChoiceChip(
+                          label: Text(item.label),
+                          selected: active,
+                          visualDensity: VisualDensity.compact,
+                          selectedColor: context.redPaleColor,
+                          labelStyle: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                            color: active ? AppColors.red : context.inkColor,
+                          ),
+                          onSelected: (_) => _selectTool(item.tool),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _selectedTool == PlazaTool.normal
+                      ? null
+                      : _triggerActionButton,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.red,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(74, 34),
+                  ),
+                  child: Text(
+                    actionButtonLabel,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+
           // 빠른 말풍선 외치기 칩
           SizedBox(
-            height: 36,
+            height: 34,
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               scrollDirection: Axis.horizontal,
@@ -584,7 +723,7 @@ class _LockedPlazaCard extends StatelessWidget {
           ),
           const SizedBox(height: 5),
           const Text(
-            '위에서 과실 판정 투표를 완료하면 내 커스텀 아바타로 대법정 광장에 입장해\n다른 배심원들과 자유롭게 이동하며 말풍선으로 소통할 수 있습니다.',
+            '위에서 과실 판정 투표를 완료하면 내 커스텀 아바타로 대법정 광장에 입장해\n다른 배심원들과 자유롭게 이동하며 말풍선·뿅망치·눈싸움으로 소통할 수 있습니다.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Colors.white70,

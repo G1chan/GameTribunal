@@ -21,6 +21,12 @@ class SoundEffectService {
 
   Future<void> playStep() => _playOrFallback('step.mp3', volume: 0.35);
 
+  Future<void> playBonk() =>
+      _playOrFallback('bonk.mp3', volume: 0.80, heavyHaptic: true);
+
+  Future<void> playThrow() =>
+      _playOrFallback('throw.mp3', volume: 0.65, heavyHaptic: false);
+
   Future<bool> _hasAudioAsset(String fileName) async {
     if (_bundledAssets == null) {
       try {
@@ -33,7 +39,11 @@ class SoundEffectService {
     return _bundledAssets!.contains('assets/audio/$fileName');
   }
 
-  Future<void> _playOrFallback(String fileName, {double volume = 0.6}) async {
+  Future<void> _playOrFallback(
+    String fileName, {
+    double volume = 0.6,
+    bool heavyHaptic = false,
+  }) async {
     if (_muted) return;
 
     if (await _hasAudioAsset(fileName)) {
@@ -45,7 +55,11 @@ class SoundEffectService {
 
     try {
       await SystemSound.play(SystemSoundType.click);
-      await HapticFeedback.lightImpact();
+      if (heavyHaptic) {
+        await HapticFeedback.mediumImpact();
+      } else {
+        await HapticFeedback.lightImpact();
+      }
     } catch (_) {}
   }
 }

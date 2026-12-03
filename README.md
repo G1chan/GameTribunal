@@ -9,7 +9,7 @@
 
 **겜문철(GameTribunal)**은 팀 게임 중 발생하는 분쟁과 과실 논란을 **VAR 리플레이 정밀 판독(A-B 구간 반복 · 핀치/버튼 확대 · 타임스탬프 점프)**, **편승 효과를 차단한 블라인드 1인 1표 투표**, **Flame 기반 2D 실시간 원목 대법정 광장**, **온디바이스 Gemma AI 3줄 판결 요약**, **공식 판결문 PDF 발급**, **OpenStreetMap 기반 내 주변 게임 팟 지도**까지 하나로 결합한 오픈소스 기반 크로스플랫폼 애플리케이션입니다.
 
-단순 게시판형 투표 앱을 넘어 **투표·댓글 활동 → 포인트/XP 획득 → 아바타 스튜디오 꾸미기 및 상점 파츠 해금 → 2D 대법정 광장 입장·자유 이동·말풍선 소통**으로 이어지는 순환형 게이미피케이션 구조로 설계되었습니다.
+단순 게시판형 투표 앱을 넘어 **투표·댓글 활동 → 포인트/XP 획득 → 아바타 스튜디오 꾸미기 및 상점 파츠 해금 → 2D 대법정 광장 입장·자유 이동·말풍선·뿅망치/투척 인터랙션**으로 이어지는 순환형 게이미피케이션 구조로 설계되었습니다.
 
 ---
 
@@ -34,8 +34,9 @@
   * 상점 프리미엄 파츠 13종(**사이버 광선검**, 법정 판사 가발, 대법관 법복, 황금 판사봉, 챌린저 왕관, 클린 천사링, 게이밍 헤드셋 등) 사전 피팅 체험 및 원클릭 포인트 해금
   * `Hive CE` 로컬 캐싱(웹 IndexedDB / 모바일 로컬 DB)으로 앱 재실행 및 피드 스크롤 시 깜빡임 없이 즉시 렌더링
 * **Flame 2D 실시간 대법정 광장 (`flame` + `flame_audio` + `firebase_database`):**
-  * **반블라인드(A안) 입장:** 과실 판정 투표 완료 시 폭죽(`confetti`)·판사봉 효과음(`flame_audio`)과 함께 내 커스텀 아바타로 클래식 원목 대법정(재판장 단상 · 레드 카펫 · 마호가니 마룻바닥)에 입장
+  * **반블라인드(A안) 입장:** 과실 판정 투표 완료 시 폭죽(`confetti`)·판사봉 효과음과 함께 내 커스텀 아바타로 클래식 원목 대법정(재판장 단상 · 레드 카펫 · 마호가니 마룻바닥)에 입장
   * **실시간 멀티플레이어 이동 & 임시 말풍선:** Firebase Realtime Database(WebSocket + `onDisconnect()` 자동 퇴장, 미설정 시 Firestore 폴백)로 진영 구분 없는 자유 이동, 레벨 티어 링 표시, 7초 자동 페이드아웃 말풍선을 실시간 동기화
+  * **실시간 장난감 인터랙션 & 5종 효과음:** 도구 바에서 **뿅망치(직접 대시 스윙 · 모션 호 · 충격파 · 납작 피격/별 회전)** 및 **눈덩이·돌멩이(포물선 투척 · 파편 이펙트 · 흔들림 리액션)** 장착·실행 지원, 원클릭 액션 버튼(최근접 배심원 자동 조준 / 1인 테스트) 및 5종 MP3 효과음(`gavel`, `pop`, `step`, `bonk`, `throw`) 재생
   * **전체화면 대법정 모드 & 배심원 미니 프로필:** 바닥 터치 이동, 아바타 터치 시 배심원 미니 프로필 오픈, 빠른 외치기 칩 및 사건 판독 댓글 동시 등록 지원
 
 ### 4. 자동 정산 · 온디바이스 AI 요약 · 공식 판결문 PDF 발급
@@ -61,7 +62,7 @@
 | 분류 | 오픈소스 / 기술 | 적용 역할 |
 | :--- | :--- | :--- |
 | **Framework & Hosting** | `Flutter` (Dart), `Firebase Hosting` | Web · Android · iOS 크로스플랫폼 UI 및 웹 호스팅 배포 |
-| **2D Game & Audio** | `flame`, `flame_audio` | 2D 원목 대법정 렌더링, 터치 이동, Y-depth 정렬, 말풍선, 효과음 |
+| **2D Game & Audio** | `flame`, `flame_audio` | 2D 원목 대법정 렌더링, 터치 이동, Y-depth 정렬, 말풍선, 뿅망치/투척 이펙트, 5종 MP3 효과음 |
 | **Avatar & Local Cache** | `flutter_svg`, `hive_ce`, `hive_ce_flutter` | 6레이어 벡터 SVG 아바타 조립 렌더링 및 IndexedDB/로컬 캐싱 |
 | **Motion & Feedback** | `flutter_animate`, `confetti` | 아바타 스튜디오 바운스, 상점 카드 전환, 구매·투표 완료 폭죽 연출 |
 | **Open-Source Map** | `flutter_map`, `latlong2` | OpenStreetMap 기반 내 주변 게임 팟 · PC방 모임 지도 |
@@ -102,7 +103,8 @@ firestore
 ### Firebase Realtime Database (WebSocket 광장 동기화)
 ```text
 plazas/{caseId}/avatars/{uid}
-└── uid, nickname, level, nx, ny, avatarConfig, bubbleText, bubbleAtMs, updatedAtMs
+└── uid, nickname, level, nx, ny, avatarConfig, bubbleText, bubbleAtMs,
+    actionType, actionTargetUid, actionAtMs, updatedAtMs
 ```
 
 ---

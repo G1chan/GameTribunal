@@ -19,11 +19,14 @@ class PlazaAvatarState {
     required this.updatedAtMs,
     this.bubbleText,
     this.bubbleAtMs,
+    this.actionType,
+    this.actionTargetUid,
+    this.actionAtMs,
   });
 
   final String uid;
   final String nickname;
-  final String side; // 하위 호환용 메타데이터
+  final String side;
   final int level;
   final double nx; // 0.0 ~ 1.0 정규화 X 좌표
   final double ny; // 0.0 ~ 1.0 정규화 Y 좌표
@@ -31,6 +34,9 @@ class PlazaAvatarState {
   final int updatedAtMs;
   final String? bubbleText;
   final int? bubbleAtMs;
+  final String? actionType; // 'hammer' | 'snowball' | 'stone'
+  final String? actionTargetUid;
+  final int? actionAtMs;
 
   static const int bubbleDurationMs = 7000;
 
@@ -58,6 +64,9 @@ class PlazaAvatarState {
     int? updatedAtMs,
     String? bubbleText,
     int? bubbleAtMs,
+    String? actionType,
+    String? actionTargetUid,
+    int? actionAtMs,
   }) {
     return PlazaAvatarState(
       uid: uid,
@@ -70,6 +79,9 @@ class PlazaAvatarState {
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       bubbleText: bubbleText ?? this.bubbleText,
       bubbleAtMs: bubbleAtMs ?? this.bubbleAtMs,
+      actionType: actionType ?? this.actionType,
+      actionTargetUid: actionTargetUid ?? this.actionTargetUid,
+      actionAtMs: actionAtMs ?? this.actionAtMs,
     );
   }
 
@@ -84,6 +96,9 @@ class PlazaAvatarState {
         'updatedAtMs': updatedAtMs,
         'bubbleText': bubbleText,
         'bubbleAtMs': bubbleAtMs,
+        'actionType': actionType,
+        'actionTargetUid': actionTargetUid,
+        'actionAtMs': actionAtMs,
       };
 
   factory PlazaAvatarState.fromMap(String uid, Map<dynamic, dynamic> map) {
@@ -104,6 +119,9 @@ class PlazaAvatarState {
           DateTime.now().millisecondsSinceEpoch,
       bubbleText: map['bubbleText'] as String?,
       bubbleAtMs: (map['bubbleAtMs'] as num?)?.toInt(),
+      actionType: map['actionType'] as String?,
+      actionTargetUid: map['actionTargetUid'] as String?,
+      actionAtMs: (map['actionAtMs'] as num?)?.toInt(),
     );
   }
 }
@@ -140,7 +158,7 @@ class PlazaService {
     );
   }
 
-  /// 진영 구분 없이 법정 플로어 전역에 자연스럽게 배치할 스폰 좌표 생성
+  /// 법정 플로어 전역에 자연스럽게 배치할 스폰 좌표 생성
   ({double nx, double ny}) spawnPoint() {
     final rng = math.Random();
     final nx = 0.16 + rng.nextDouble() * 0.68;
@@ -329,6 +347,38 @@ class PlazaService {
       }
     } catch (e) {
       debugPrint('광장 말풍선 동기화 건너뜀: $e');
+    }
+  }
+
+  /// 다른 배심원에게 장난감/투척 액션 브로드캐스트 ('hammer' | 'snowball' | 'stone')
+  Future<void> sendAction({
+    required String caseId,
+    required String uid,
+    required String actionType,
+    required String targetUid,
+    required int actionAtMs,
+  }) async {
+    final payload = {
+      'actionType': actionType,
+      'actionTargetUid': targetUid,
+      'actionAtMs': actionAtMs,
+      'updatedAtMs': actionAtMs,
+    };
+
+    try {
+      final db = _rtdb;
+      if (db != null) {
+        await db.ref('plazas/$caseId/avatars/$uid').update(payload);
+      } else {
+        await _firestore
+            .collection('cases')
+            .doc(caseId)
+            .collection('plaza')
+            .doc(uid)
+            .set(payload, SetOptions(merge: true));
+      }
+    } catch (e) {
+      debugPrint('광장 액션 동기화 건너뜀: $e');
     }
   }
 
