@@ -7,6 +7,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_bottom_navigation.dart';
 import '../widgets/app_header.dart';
+import '../widgets/courtroom_plaza_widget.dart';
 import '../widgets/game_filter.dart';
 import '../widgets/juror_profile_sheet.dart';
 import '../widgets/skeleton_loader.dart';
@@ -15,6 +16,7 @@ import '../widgets/verdict_bar.dart';
 import 'case_create_step1_page.dart';
 import 'case_detail_page.dart';
 import 'game_party_map_page.dart';
+import 'mole_minigame_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, this.liveOnly = false});
@@ -312,10 +314,15 @@ class _HomePageState extends State<HomePage> {
                       borderRadius: BorderRadius.circular(12),
                       onTap: () => Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (_) => const GamePartyMapPage()),
+                        MaterialPageRoute(
+                          builder: (_) => const GamePartyMapPage(),
+                        ),
                       ),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 13,
+                          vertical: 11,
+                        ),
                         decoration: BoxDecoration(
                           color: context.surfaceColor,
                           borderRadius: BorderRadius.circular(12),
@@ -367,6 +374,85 @@ class _HomePageState extends State<HomePage> {
                           ],
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const MoleMinigamePage(),
+                        ),
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 13,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF140E24),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFFFACC15)
+                                .withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFACC15)
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.sports_esports_rounded,
+                                color: Color(0xFFFACC15),
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '뿅망치 두더지 아케이드 · 랭킹 도전',
+                                    style: TextStyle(
+                                      color: Color(0xFFFACC15),
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    '5번 연속 놓치면 GAME OVER! 오락실 하이스코어 도전',
+                                    style: TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              color: Color(0xFFFACC15),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const CourtroomPlazaWidget(
+                      caseId: '__main_plaza__',
+                      isUnlocked: true,
+                      theme: PlazaTheme.village,
+                      title: '실시간 마을 광장',
+                      benchTitle: '🌿 겜문철 마을 광장',
+                      showQuickShouts: false,
+                      height: 265,
                     ),
                   ],
                   if (!widget.liveOnly &&

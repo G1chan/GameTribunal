@@ -12,15 +12,22 @@ import '../services/plaza_service.dart';
 /// 법정 광장 인터랙션 도구 종류
 enum PlazaTool { normal, hammer, snowball, stone }
 
-/// Flame 기반 2D 실시간 대법정 광장 게임 엔진
+/// 광장 배경 테마 (사건 상세: 원목 대법정 / 홈 메인: 평화로운 마을 광장)
+enum PlazaTheme { courtroom, village }
+
+/// Flame 기반 2D 실시간 대법정 / 마을 광장 게임 엔진
 class CourtroomPlazaGame extends FlameGame with TapCallbacks {
   CourtroomPlazaGame({
     required this.myUid,
     required this.onMoveSelf,
     required this.onTapOtherAvatar,
     this.onUseToolOnAvatar,
+    this.benchTitle = '⚖️ 겜문철 대법정',
+    this.theme = PlazaTheme.courtroom,
   });
 
+  final String benchTitle;
+  final PlazaTheme theme;
   static const String airTargetId = '__air__';
 
   final String myUid;
@@ -37,7 +44,9 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
   bool _hasInitialSync = false;
 
   @override
-  Color backgroundColor() => const Color(0xFF231610);
+  Color backgroundColor() => theme == PlazaTheme.village
+      ? const Color(0xFF87CEFA)
+      : const Color(0xFF231610);
 
   @override
   Future<void> onLoad() async {
@@ -156,7 +165,6 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
     final dir = facingRight ? 1.0 : -1.0;
 
     if (actionType == 'hammer') {
-      // 아바타가 손에 든 뿅망치를 직접 휘두르는 근접 스윙 애니메이션 실행
       actor.startHammerSwing(target: target, facingDir: dir);
     } else if (actionType == 'snowball' || actionType == 'stone') {
       final start = Vector2(actor.position.x, actor.position.y - 28);
@@ -206,8 +214,6 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
     final tapPos = event.canvasPosition;
 
     // 1) 앞쪽(y가 큰) 아바타부터 히트 테스트
-    //    - 나를 터치하면 항상 내 프로필 시트 오픈
-    //    - 다른 배심원을 도구 장착 상태에서 터치하면 해당 상대를 직접 타격/투척
     final sorted = _avatars.values.toList()
       ..sort((a, b) => b.position.y.compareTo(a.position.y));
     for (final avatar in sorted) {
@@ -221,13 +227,16 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
       }
     }
 
-    // 2) 법정 플로어 바닥 탭 → 내 아바타 이동 + 골드 리플 이펙트
+    // 2) 바닥 탭 → 내 아바타 이동 + 리플 이펙트
     final nx = (tapPos.x / size.x).clamp(0.08, 0.92);
     final ny = (tapPos.y / size.y).clamp(0.36, 0.89);
 
     add(
       _TapRippleComponent(
         position: Vector2(nx * size.x, ny * size.y),
+        color: theme == PlazaTheme.village
+            ? const Color(0xFF0EA5E9)
+            : const Color(0xFFF5C156),
       )..priority = -10,
     );
 
@@ -236,19 +245,510 @@ class CourtroomPlazaGame extends FlameGame with TapCallbacks {
   }
 }
 
-/// 자연스러운 클래식 원목 대법정 배경 렌더링 컴포넌트
+/// 광장 배경 렌더링 컴포넌트 (테마에 따라 원목 대법정 / 평화로운 마을 광장 분기)
 class _CourtroomFloorComponent extends Component
     with HasGameReference<CourtroomPlazaGame> {
+  double _time = 0;
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _time += dt;
+  }
+
   @override
   void render(Canvas canvas) {
     final w = game.size.x;
     final h = game.size.y;
     if (w <= 0 || h <= 0) return;
 
+    if (game.theme == PlazaTheme.village) {
+      _renderVillagePlaza(canvas, w, h);
+      return;
+    }
+
+    _renderCourtroomPlaza(canvas, w, h);
+  }
+
+  /// ☀️ 평화로운 햇살 마을 광장 렌더링 (구름 · 분수대 · 돌바닥 · 나무 · 벤치 · 꽃밭)
+  void _renderVillagePlaza(Canvas canvas, double w, double h) {
+    final horizonY = (h * 0.24).clamp(54.0, 90.0);
+
+    // 1) 맑은 파스텔 하늘
+    final skyRect = Rect.fromLTWH(0, 0, w, horizonY + 8);
+    canvas.drawRect(
+      skyRect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFF56BDF8),
+            Color(0xFF93DCFC),
+            Color(0xFFD8F3FF),
+          ],
+        ).createShader(skyRect),
+    );
+
+    // 따뜻한 햇살 글로우 (좌상단)
+    final sunPos = Offset(w * 0.14, horizonY * 0.30);
+    canvas.drawCircle(
+      sunPos,
+      36,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFFFFBEB).withValues(alpha: 0.9),
+            const Color(0xFFFDE68A).withValues(alpha: 0.35),
+            const Color(0xFFFDE68A).withValues(alpha: 0.0),
+          ],
+        ).createShader(Rect.fromCircle(center: sunPos, radius: 36)),
+    );
+    canvas.drawCircle(sunPos, 9, Paint()..color = const Color(0xFFFFF9C4));
+
+    // 천천히 흘러가는 뭉게구름 3개
+    _drawCloud(canvas, ((w * 0.22 + _time * 6.5) % (w + 90)) - 45, horizonY * 0.34, 1.0);
+    _drawCloud(canvas, ((w * 0.68 + _time * 4.2) % (w + 90)) - 45, horizonY * 0.24, 0.85);
+    _drawCloud(canvas, ((w * 0.92 + _time * 5.2) % (w + 90)) - 45, horizonY * 0.42, 0.72);
+
+    // 2) 원경 연두빛 구릉 & 아기자기한 마을 지붕들
+    final hillPath = ui.Path()
+      ..moveTo(0, horizonY + 4)
+      ..quadraticBezierTo(w * 0.22, horizonY - 18, w * 0.45, horizonY - 2)
+      ..quadraticBezierTo(w * 0.74, horizonY - 22, w, horizonY - 4)
+      ..lineTo(w, horizonY + 10)
+      ..lineTo(0, horizonY + 10)
+      ..close();
+    canvas.drawPath(hillPath, Paint()..color = const Color(0xFF86EFAC));
+
+    _drawTinyHouse(canvas, x: w * 0.23, baseY: horizonY + 1, roofColor: const Color(0xFFEA580C));
+    _drawTinyHouse(canvas, x: w * 0.32, baseY: horizonY + 2, roofColor: const Color(0xFF2563EB), scale: 0.85);
+    _drawTinyHouse(canvas, x: w * 0.72, baseY: horizonY + 1, roofColor: const Color(0xFFDB2777), scale: 0.92);
+    _drawTinyHouse(canvas, x: w * 0.80, baseY: horizonY + 2, roofColor: const Color(0xFFD97706), scale: 0.82);
+
+    // 3) 싱그러운 잔디 바탕
+    final grassRect = Rect.fromLTWH(0, horizonY, w, h - horizonY);
+    canvas.drawRect(
+      grassRect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFF74C365),
+            Color(0xFF5CB85C),
+            Color(0xFF4CA64C),
+          ],
+        ).createShader(grassRect),
+    );
+
+    // 잔디 위 부드러운 햇빛 줄무늬
+    final stripePaint = Paint()..color = Colors.white.withValues(alpha: 0.06);
+    for (double y = horizonY + 10; y < h; y += 26) {
+      canvas.drawRect(Rect.fromLTWH(0, y, w, 12), stripePaint);
+    }
+
+    // 4) 따뜻한 햇살 돌바닥 광장 (라운드 플라자 + 돌 타일 격자 + 중앙 원형 패턴)
+    final plazaMarginX = (w * 0.055).clamp(14.0, 28.0);
+    final plazaRect = Rect.fromLTRB(
+      plazaMarginX,
+      horizonY + 10,
+      w - plazaMarginX,
+      h - 10,
+    );
+    final plazaRRect = RRect.fromRectAndRadius(
+      plazaRect,
+      const Radius.circular(26),
+    );
+
+    // 연석(테두리) 그림자 & 스톤 보더
+    canvas.drawRRect(
+      plazaRRect.shift(const Offset(0, 3)),
+      Paint()..color = const Color(0xFF2E6B2E).withValues(alpha: 0.35),
+    );
+    canvas.drawRRect(
+      plazaRRect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFFF6EEDF),
+            Color(0xFFECE0C8),
+            Color(0xFFE3D3B5),
+          ],
+        ).createShader(plazaRect),
+    );
+
+    // 돌바닥 내부 격자 타일 (클리핑)
+    canvas.save();
+    canvas.clipRRect(plazaRRect);
+    final tileLinePaint = Paint()
+      ..color = const Color(0xFFCBB894).withValues(alpha: 0.45)
+      ..strokeWidth = 1.0;
+    const tileH = 22.0;
+    const tileW = 34.0;
+    var r = 0;
+    for (double y = plazaRect.top + tileH; y < plazaRect.bottom; y += tileH) {
+      canvas.drawLine(
+        Offset(plazaRect.left, y),
+        Offset(plazaRect.right, y),
+        tileLinePaint,
+      );
+      final offset = r.isEven ? 0.0 : tileW * 0.5;
+      for (double x = plazaRect.left + offset; x < plazaRect.right; x += tileW) {
+        canvas.drawLine(Offset(x, y - tileH), Offset(x, y), tileLinePaint);
+      }
+      r++;
+    }
+
+    // 광장 바닥 중앙 원형 모자이크 문양
+    final floorCenter = Offset(w * 0.5, horizonY + (h - horizonY) * 0.57);
+    final circleRx = (plazaRect.width * 0.24).clamp(54.0, 96.0);
+    final circleRy = (plazaRect.height * 0.22).clamp(26.0, 44.0);
+    canvas.drawOval(
+      Rect.fromCenter(center: floorCenter, width: circleRx * 2, height: circleRy * 2),
+      Paint()..color = const Color(0xFFFAF5E8).withValues(alpha: 0.72),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: floorCenter, width: circleRx * 2, height: circleRy * 2),
+      Paint()
+        ..color = const Color(0xFFD6B98C)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: floorCenter,
+        width: circleRx * 1.48,
+        height: circleRy * 1.48,
+      ),
+      Paint()
+        ..color = const Color(0xFFE2C9A2)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+    canvas.restore();
+
+    // 광장 외곽 밝은 석재 연석 테두리
+    canvas.drawRRect(
+      plazaRRect,
+      Paint()
+        ..color = const Color(0xFFD9C7A3)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4,
+    );
+
+    // 5) 좌/우 공원 벤치 & 가로등
+    _drawParkBench(canvas, Offset(w * 0.20, horizonY + 26));
+    _drawParkBench(canvas, Offset(w * 0.80, horizonY + 26));
+
+    // 6) 상단 중앙 애니메이션 분수대 (버블파이터/마을 광장 시그니처)
+    _drawAnimatedFountain(canvas, Offset(w * 0.5, horizonY + 22));
+
+    // 7) 좌/우 둥글둥글한 가로수 & 덤불 + 꽃밭
+    _drawCuteTree(canvas, Offset(w * 0.07, horizonY + 18), scale: 1.05);
+    _drawCuteTree(canvas, Offset(w * 0.93, horizonY + 18), scale: 1.05);
+    _drawCuteTree(canvas, Offset(w * 0.14, horizonY + 6), scale: 0.78);
+    _drawCuteTree(canvas, Offset(w * 0.86, horizonY + 6), scale: 0.78);
+
+    // 잔디 가장자리 알록달록 꽃송이
+    _drawFlowerPatch(canvas, Offset(w * 0.035, h * 0.56));
+    _drawFlowerPatch(canvas, Offset(w * 0.965, h * 0.52));
+    _drawFlowerPatch(canvas, Offset(w * 0.04, h * 0.84));
+    _drawFlowerPatch(canvas, Offset(w * 0.96, h * 0.82));
+    _drawFlowerPatch(canvas, Offset(w * 0.34, horizonY + 10));
+    _drawFlowerPatch(canvas, Offset(w * 0.66, horizonY + 10));
+
+    // 8) 상단 우드 마을 팻말 (하늘 위 깔끔하게 배치)
+    final signRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(w * 0.5, 16), width: 132, height: 22),
+      const Radius.circular(11),
+    );
+    canvas.drawRRect(
+      signRect.shift(const Offset(0, 2)),
+      Paint()..color = Colors.black.withValues(alpha: 0.14),
+    );
+    canvas.drawRRect(
+      signRect,
+      Paint()..color = const Color(0xFF7C4A27).withValues(alpha: 0.90),
+    );
+    canvas.drawRRect(
+      signRect,
+      Paint()
+        ..color = const Color(0xFFFDE68A).withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+    _drawCenteredText(
+      canvas,
+      game.benchTitle,
+      Offset(w * 0.5, 16),
+      const TextStyle(
+        color: Color(0xFFFFFBEB),
+        fontSize: 10.5,
+        fontWeight: FontWeight.w900,
+        letterSpacing: 0.3,
+      ),
+    );
+  }
+
+  void _drawCloud(Canvas canvas, double x, double y, double s) {
+    final p = Paint()..color = Colors.white.withValues(alpha: 0.88);
+    canvas.drawCircle(Offset(x, y), 11 * s, p);
+    canvas.drawCircle(Offset(x - 10 * s, y + 3 * s), 8.5 * s, p);
+    canvas.drawCircle(Offset(x + 11 * s, y + 3 * s), 8.5 * s, p);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(x, y + 5 * s), width: 28 * s, height: 10 * s),
+        Radius.circular(5 * s),
+      ),
+      p,
+    );
+  }
+
+  void _drawTinyHouse(
+    Canvas canvas, {
+    required double x,
+    required double baseY,
+    required Color roofColor,
+    double scale = 1.0,
+  }) {
+    final w = 22.0 * scale;
+    final h = 15.0 * scale;
+    canvas.drawRect(
+      Rect.fromLTWH(x - w / 2, baseY - h, w, h),
+      Paint()..color = const Color(0xFFFFFBEB),
+    );
+    final roof = ui.Path()
+      ..moveTo(x - w * 0.66, baseY - h + 1)
+      ..lineTo(x, baseY - h - 10 * scale)
+      ..lineTo(x + w * 0.66, baseY - h + 1)
+      ..close();
+    canvas.drawPath(roof, Paint()..color = roofColor);
+    canvas.drawRect(
+      Rect.fromCenter(
+        center: Offset(x, baseY - h * 0.48),
+        width: 5 * scale,
+        height: 5 * scale,
+      ),
+      Paint()..color = const Color(0xFF93C5FD),
+    );
+  }
+
+  void _drawAnimatedFountain(Canvas canvas, Offset center) {
+    // 바닥 그림자
+    canvas.drawOval(
+      Rect.fromCenter(center: center + const Offset(0, 5), width: 82, height: 28),
+      Paint()..color = Colors.black.withValues(alpha: 0.16),
+    );
+    // 외곽 대리석 수조
+    canvas.drawOval(
+      Rect.fromCenter(center: center, width: 78, height: 26),
+      Paint()..color = const Color(0xFFE5E7EB),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: center, width: 78, height: 26),
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+
+    // 하늘빛 반짝이는 물 수면
+    final waterRect = Rect.fromCenter(
+      center: center + const Offset(0, -1),
+      width: 66,
+      height: 18,
+    );
+    canvas.drawOval(
+      waterRect,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xFF7DD3FC), Color(0xFF0EA5E9)],
+        ).createShader(waterRect),
+    );
+
+    // 애니메이션 수면 물결 링
+    final ripplePhase = (_time * 0.9) % 1.0;
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: center + const Offset(0, -1),
+        width: 24 + ripplePhase * 34,
+        height: 6 + ripplePhase * 10,
+      ),
+      Paint()
+        ..color = Colors.white.withValues(alpha: (1 - ripplePhase) * 0.65)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.3,
+    );
+
+    // 중앙 기둥 & 상단 작은 수반
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center + const Offset(0, -11), width: 10, height: 18),
+        const Radius.circular(3),
+      ),
+      Paint()..color = const Color(0xFFF3F4F6),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: center + const Offset(0, -18), width: 26, height: 9),
+      Paint()..color = const Color(0xFFE5E7EB),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: center + const Offset(0, -19), width: 20, height: 6),
+      Paint()..color = const Color(0xFF38BDF8),
+    );
+
+    // 좌/우 포물선 물줄기 애니메이션
+    final nozzle = center + const Offset(0, -20);
+    final jetPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.85)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+
+    final pulse = math.sin(_time * 6) * 1.6;
+    for (final dir in [-1.0, 1.0]) {
+      final arc = ui.Path()
+        ..moveTo(nozzle.dx, nozzle.dy)
+        ..quadraticBezierTo(
+          nozzle.dx + dir * 13,
+          nozzle.dy - 14 + pulse,
+          center.dx + dir * 22,
+          center.dy - 1,
+        );
+      canvas.drawPath(arc, jetPaint);
+
+      // 날아가는 물방울 점
+      final dropT = (_time * 1.7 + (dir > 0 ? 0.5 : 0.0)) % 1.0;
+      final inv = 1 - dropT;
+      final dx = inv * inv * nozzle.dx +
+          2 * inv * dropT * (nozzle.dx + dir * 13) +
+          dropT * dropT * (center.dx + dir * 22);
+      final dy = inv * inv * nozzle.dy +
+          2 * inv * dropT * (nozzle.dy - 14 + pulse) +
+          dropT * dropT * (center.dy - 1);
+      canvas.drawCircle(
+        Offset(dx, dy),
+        2.1,
+        Paint()..color = const Color(0xFFE0F2FE),
+      );
+    }
+
+    // 상단 중앙 물보라
+    canvas.drawCircle(
+      nozzle + Offset(0, -3 + pulse * 0.5),
+      3.5,
+      Paint()..color = Colors.white.withValues(alpha: 0.9),
+    );
+  }
+
+  void _drawParkBench(Canvas canvas, Offset center) {
+    // 그림자
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center + const Offset(0, 6), width: 40, height: 9),
+        const Radius.circular(4),
+      ),
+      Paint()..color = Colors.black.withValues(alpha: 0.16),
+    );
+    // 벤치 철제 다리
+    final legPaint = Paint()
+      ..color = const Color(0xFF475569)
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(center + const Offset(-14, -4), center + const Offset(-14, 6), legPaint);
+    canvas.drawLine(center + const Offset(14, -4), center + const Offset(14, 6), legPaint);
+    // 등받이 & 좌석 원목 판자
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center + const Offset(0, -5), width: 38, height: 6),
+        const Radius.circular(2.5),
+      ),
+      Paint()..color = const Color(0xFFB45309),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center + const Offset(0, 1.5), width: 40, height: 5.5),
+        const Radius.circular(2.5),
+      ),
+      Paint()..color = const Color(0xFFD97706),
+    );
+  }
+
+  void _drawCuteTree(Canvas canvas, Offset base, {double scale = 1.0}) {
+    // 나무 그림자
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: base + Offset(0, 3 * scale),
+        width: 30 * scale,
+        height: 10 * scale,
+      ),
+      Paint()..color = Colors.black.withValues(alpha: 0.18),
+    );
+    // 기둥
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: base + Offset(0, -8 * scale),
+          width: 7.5 * scale,
+          height: 18 * scale,
+        ),
+        Radius.circular(3 * scale),
+      ),
+      Paint()..color = const Color(0xFF8B5A2B),
+    );
+    // 둥근 잎사귀 3단
+    canvas.drawCircle(
+      base + Offset(-8 * scale, -19 * scale),
+      11 * scale,
+      Paint()..color = const Color(0xFF22C55E),
+    );
+    canvas.drawCircle(
+      base + Offset(8 * scale, -18 * scale),
+      10.5 * scale,
+      Paint()..color = const Color(0xFF16A34A),
+    );
+    canvas.drawCircle(
+      base + Offset(0, -25 * scale),
+      13 * scale,
+      Paint()..color = const Color(0xFF4ADE80),
+    );
+    // 나무 위 작은 열매/꽃 포인트
+    canvas.drawCircle(
+      base + Offset(-4 * scale, -26 * scale),
+      2.0 * scale,
+      Paint()..color = const Color(0xFFFDE047),
+    );
+    canvas.drawCircle(
+      base + Offset(6 * scale, -21 * scale),
+      2.0 * scale,
+      Paint()..color = const Color(0xFFFDA4AF),
+    );
+  }
+
+  void _drawFlowerPatch(Canvas canvas, Offset c) {
+    const colors = [
+      Color(0xFFFDE047),
+      Color(0xFFFDA4AF),
+      Color(0xFFFFFFFF),
+    ];
+    const offsets = [
+      Offset(-4, -2),
+      Offset(4, 1),
+      Offset(0, 4),
+    ];
+    for (var i = 0; i < 3; i++) {
+      canvas.drawCircle(c + offsets[i], 2.5, Paint()..color = colors[i]);
+    }
+  }
+
+  /// ⚖️ 클래식 원목 대법정 렌더링 (사건 상세 전용)
+  void _renderCourtroomPlaza(Canvas canvas, double w, double h) {
     final wallH = (h * 0.25).clamp(58.0, 96.0);
     final railY = wallH + (h * 0.08).clamp(18.0, 34.0);
 
-    // 1) 상단 원목 판넬 벽면
     final wallRect = Rect.fromLTWH(0, 0, w, wallH);
     canvas.drawRect(
       wallRect,
@@ -272,11 +772,9 @@ class _CourtroomFloorComponent extends Component
       Paint()..color = const Color(0xFF5A3724),
     );
 
-    // 2) 좌/우 클래식 대리석 기둥 & 따뜻한 벽등 글로우
     _drawPillarAndSconce(canvas, x: w * 0.12, wallH: wallH);
     _drawPillarAndSconce(canvas, x: w * 0.88, wallH: wallH);
 
-    // 3) 따뜻한 마호가니 원목 마룻바닥
     final floorRect = Rect.fromLTWH(0, wallH, w, h - wallH);
     canvas.drawRect(
       floorRect,
@@ -306,7 +804,6 @@ class _CourtroomFloorComponent extends Component
       rowIdx++;
     }
 
-    // 4) 중앙 버건디·골드 레드 카펫 러너
     final carpetW = (w * 0.24).clamp(76.0, 124.0);
     final carpetLeft = (w - carpetW) * 0.5;
     final carpetRect = Rect.fromLTWH(carpetLeft, wallH, carpetW, h - wallH);
@@ -337,7 +834,6 @@ class _CourtroomFloorComponent extends Component
       goldTrimPaint,
     );
 
-    // 5) 좌/우 원목 변론대
     final sideDeskW = (w * 0.17).clamp(46.0, 82.0);
     const sideDeskH = 18.0;
     _drawMiniWoodenDesk(
@@ -349,11 +845,9 @@ class _CourtroomFloorComponent extends Component
       Rect.fromLTWH(w * 0.94 - sideDeskW, wallH + 6, sideDeskW, sideDeskH),
     );
 
-    // 6) 방청석 / 배심원 플로어 경계 원목 난간
     _drawWoodenRailing(canvas, 12, carpetLeft - 10, railY);
     _drawWoodenRailing(canvas, carpetLeft + carpetW + 10, w - 12, railY);
 
-    // 7) 상단 중앙 마호가니 재판장 단상
     final benchW = (w * 0.48).clamp(166.0, 260.0);
     final benchH = (wallH * 0.70).clamp(40.0, 62.0);
     final benchLeft = (w - benchW) * 0.5;
@@ -446,7 +940,7 @@ class _CourtroomFloorComponent extends Component
 
     _drawCenteredText(
       canvas,
-      '⚖️ 겜문철 대법정',
+      game.benchTitle,
       Offset(w * 0.5, benchTop + benchH * 0.57),
       const TextStyle(
         color: Color(0xFFFDE68A),
@@ -577,10 +1071,14 @@ class _CourtroomFloorComponent extends Component
   }
 }
 
-/// 바닥 터치 시 퍼져나가는 황금 이동 리플 이펙트
+/// 바닥 터치 시 퍼져나가는 이동 리플 이펙트
 class _TapRippleComponent extends PositionComponent {
-  _TapRippleComponent({required super.position});
+  _TapRippleComponent({
+    required super.position,
+    this.color = const Color(0xFFF5C156),
+  });
 
+  final Color color;
   double _elapsed = 0;
   static const _duration = 0.45;
 
@@ -598,7 +1096,7 @@ class _TapRippleComponent extends PositionComponent {
     final t = (_elapsed / _duration).clamp(0.0, 1.0);
     final radius = 8 + t * 22;
     final paint = Paint()
-      ..color = const Color(0xFFF5C156).withValues(alpha: (1 - t) * 0.8)
+      ..color = color.withValues(alpha: (1 - t) * 0.8)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0 * (1 - t * 0.5);
     canvas.drawCircle(Offset.zero, radius, paint);
@@ -630,7 +1128,6 @@ class _ImpactBurstEffect extends PositionComponent {
     final t = (_elapsed / _duration).clamp(0.0, 1.0);
     final opacity = (1.0 - t).clamp(0.0, 1.0);
 
-    // 충격파 링
     canvas.drawCircle(
       Offset.zero,
       7 + t * 22,
@@ -640,7 +1137,6 @@ class _ImpactBurstEffect extends PositionComponent {
         ..strokeWidth = 2.2 * (1 - t * 0.5),
     );
 
-    // 6방향 스파크 점
     for (var i = 0; i < 6; i++) {
       final angle = (math.pi * 2 / 6) * i + 0.25;
       final dist = 6 + t * 24;
@@ -667,7 +1163,7 @@ class _ProjectileEffect extends Component {
   final Vector2 startPos;
   final _PlazaAvatarComponent? target;
   final Vector2? fallbackPos;
-  final String kind; // 'snowball' | 'stone'
+  final String kind;
 
   double _elapsed = 0;
   bool _impactTriggered = false;
@@ -739,7 +1235,6 @@ class _ProjectileEffect extends Component {
         canvas.restore();
       }
     } else {
-      // 명중 시 깔끔한 파편 & 충격 링만 표시
       final bt = ((_elapsed - _flightDuration) / _burstDuration).clamp(0.0, 1.0);
       final opacity = (1.0 - bt).clamp(0.0, 1.0);
       final particleColor = isSnow ? Colors.white : const Color(0xFFCBD5E1);
@@ -770,7 +1265,7 @@ class _ProjectileEffect extends Component {
   }
 }
 
-/// 개별 배심원 2D 아바타 컴포넌트 (전신 SVG + 직접 뿅망치 스윙 + 이동 보간 + 말풍선 + 피격 리액션)
+/// 개별 배심원 2D 아바타 컴포넌트
 class _PlazaAvatarComponent extends PositionComponent
     with HasGameReference<CourtroomPlazaGame> {
   _PlazaAvatarComponent({
@@ -799,10 +1294,9 @@ class _PlazaAvatarComponent extends PositionComponent
   AvatarConfig? _loadedConfig;
   PictureInfo? _pictureInfo;
 
-  // 손에 든 뿅망치 직접 휘두르기 애니메이션 상태
   double _swingElapsed = 0;
   double _swingDuration = 0;
-  double _swingFacing = -1.0; // -1.0: 좌측 스윙, +1.0: 우측 스윙
+  double _swingFacing = -1.0;
   bool _swingImpactFired = false;
   _PlazaAvatarComponent? _swingTarget;
   Offset _lungeOffset = Offset.zero;
@@ -817,11 +1311,11 @@ class _PlazaAvatarComponent extends PositionComponent
   static const double _avatarHeight = 63;
 
   Color get _tierRingColor {
-    if (isMe) return const Color(0xFFFACC15);
+    if (isMe) return const Color(0xFFF59E0B);
     if (_state.level >= 20) return const Color(0xFFF59E0B);
     if (_state.level >= 10) return const Color(0xFFEF4444);
-    if (_state.level >= 5) return const Color(0xFF38BDF8);
-    return const Color(0xFFE2E8F0);
+    if (_state.level >= 5) return const Color(0xFF0EA5E9);
+    return const Color(0xFF64748B);
   }
 
   @override
@@ -857,7 +1351,6 @@ class _PlazaAvatarComponent extends PositionComponent
     _lastHitType = actionType;
   }
 
-  /// 손에 든 뿅망치로 직접 내려찍는 모션 시작
   void startHammerSwing({
     _PlazaAvatarComponent? target,
     required double facingDir,
@@ -934,7 +1427,6 @@ class _PlazaAvatarComponent extends PositionComponent
     final hasTarget = target != null && target.isMounted;
 
     if (hasTarget) {
-      // 상대 옆 30px 지점까지 대시 → 내려찍기 → 제자리 복귀
       final desiredX = target.position.x - _swingFacing * 30 - position.x;
       final desiredY = target.position.y + 3 - position.y;
       final totalT = (_swingElapsed / _swingDuration).clamp(0.0, 1.0);
@@ -950,7 +1442,6 @@ class _PlazaAvatarComponent extends PositionComponent
       }
       _lungeOffset = Offset(desiredX * dashFactor, desiredY * dashFactor);
 
-      // 정확히 망치가 내려찍히는 시점(0.42)에 타격 판정 및 충격파 생성
       if (!_swingImpactFired && totalT >= 0.42) {
         _swingImpactFired = true;
         target.applyHitReaction('hammer');
@@ -959,7 +1450,6 @@ class _PlazaAvatarComponent extends PositionComponent
         );
       }
     } else {
-      // 혼자 테스트: 앞쪽으로 살짝 도약하며 힘차게 휘두르기
       final totalT = (_swingElapsed / _swingDuration).clamp(0.0, 1.0);
       final hop = math.sin(totalT * math.pi);
       _lungeOffset = Offset(_swingFacing * 14 * hop, -5 * hop);
@@ -983,11 +1473,9 @@ class _PlazaAvatarComponent extends PositionComponent
     }
   }
 
-  /// 현재 스윙 진행도에 따른 뿅망치 각도 및 모션 블러 강도 계산
   ({double angle, double scale, double trailAlpha}) _hammerSwingPose() {
     final t = (_swingElapsed / _swingDuration).clamp(0.0, 1.0);
     if (_swingTarget != null) {
-      // 대시(0~0.26): 머리 뒤로 치켜들기 → 스윙(0.26~0.44): 빠르게 내려찍기 → 회수(0.44~1.0)
       if (t < 0.26) {
         final p = Curves.easeOut.transform(t / 0.26);
         return (
@@ -1018,7 +1506,6 @@ class _PlazaAvatarComponent extends PositionComponent
         );
       }
     } else {
-      // 혼자 테스트 스윙: 치켜들기(0~0.28) → 내려찍기(0.28~0.48) → 복귀(0.48~1.0)
       if (t < 0.28) {
         final p = Curves.easeOut.transform(t / 0.28);
         return (
@@ -1078,14 +1565,15 @@ class _PlazaAvatarComponent extends PositionComponent
   @override
   void render(Canvas canvas) {
     final accentColor = _tierRingColor;
+    final isVillage = game.theme == PlazaTheme.village;
 
     canvas.save();
     canvas.translate(_lungeOffset.dx, _lungeOffset.dy);
 
-    // 1) 발밑 바닥 그림자 & 레벨/본인 링
+    // 1) 발밑 그림자 & 본인/레벨 링
     canvas.drawOval(
       Rect.fromCenter(center: const Offset(0, 1), width: 38, height: 13),
-      Paint()..color = Colors.black.withValues(alpha: 0.34),
+      Paint()..color = Colors.black.withValues(alpha: isVillage ? 0.22 : 0.34),
     );
     canvas.drawOval(
       Rect.fromCenter(center: Offset.zero, width: 38, height: 13),
@@ -1095,7 +1583,7 @@ class _PlazaAvatarComponent extends PositionComponent
         ..strokeWidth = isMe ? 2.2 : 1.4,
     );
 
-    // 2) 걷기 바운스 / 대기 호흡 / 피격 흔들림 계산
+    // 2) 걷기 바운스 / 대기 호흡 / 피격 흔들림
     final bobY = _isMoving
         ? -math.sin(_animTime * 16).abs() * 5.5
         : math.sin(_animTime * 2.8) * 1.4;
@@ -1197,12 +1685,12 @@ class _PlazaAvatarComponent extends PositionComponent
     );
     canvas.drawRRect(
       pillRect,
-      Paint()..color = const Color(0xFF1A110C).withValues(alpha: 0.80),
+      Paint()..color = const Color(0xFF1A110C).withValues(alpha: 0.78),
     );
     canvas.drawRRect(
       pillRect,
       Paint()
-        ..color = accentColor.withValues(alpha: 0.65)
+        ..color = accentColor.withValues(alpha: 0.75)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1,
     );
@@ -1225,7 +1713,6 @@ class _PlazaAvatarComponent extends PositionComponent
     canvas.restore();
   }
 
-  /// 손에 든 뿅망치를 직접 치켜들어 내려찍는 그래픽 + 스윙 모션 호
   void _drawSwingingHammer(Canvas canvas, double bobY) {
     final pose = _hammerSwingPose();
 
@@ -1234,7 +1721,6 @@ class _PlazaAvatarComponent extends PositionComponent
       canvas.scale(-1, 1);
     }
 
-    // 스윙 시 궤적 모션 호
     if (pose.trailAlpha > 0.02) {
       canvas.drawArc(
         Rect.fromCircle(center: Offset(-16, -22 + bobY), radius: 28),
@@ -1257,7 +1743,6 @@ class _PlazaAvatarComponent extends PositionComponent
   }
 
   void _paintHammerGeometry(Canvas canvas) {
-    // 손잡이
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         const Rect.fromLTWH(-2.2, -16, 4.4, 20),
@@ -1265,7 +1750,6 @@ class _PlazaAvatarComponent extends PositionComponent
       ),
       Paint()..color = const Color(0xFFFACC15),
     );
-    // 뿅망치 빨간 헤드 + 노란 띠
     final head = RRect.fromRectAndRadius(
       const Rect.fromLTWH(-12, -25, 24, 12),
       const Radius.circular(4.5),
@@ -1366,7 +1850,7 @@ class _PlazaAvatarComponent extends PositionComponent
 
     canvas.drawRRect(
       boxRect.shift(const Offset(0, 2)),
-      Paint()..color = Colors.black.withValues(alpha: 0.28 * opacity),
+      Paint()..color = Colors.black.withValues(alpha: 0.25 * opacity),
     );
     canvas.drawRRect(
       boxRect,

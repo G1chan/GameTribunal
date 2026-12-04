@@ -10,6 +10,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import 'courtroom_plaza_game.dart';
 import 'juror_profile_sheet.dart';
+export 'courtroom_plaza_game.dart' show PlazaTheme;
 
 /// 외부(사건 상세 빠른 댓글 등)에서 광장 내 내 아바타 말풍선을 띄우기 위한 컨트롤러
 class CourtroomPlazaController {
@@ -18,9 +19,7 @@ class CourtroomPlazaController {
   void shout(String text) => _onShout?.call(text);
 }
 
-/// A안(반블라인드) 2D 대법정 광장 위젯:
-/// - 투표 전에는 블라인드 잠금 카드를 표시
-/// - 투표 완료(또는 마감) 시 Flame 2D 원목 대법정 광장 + 실시간 이동 + 말풍선 + 장난감/투척 인터랙션
+/// 2D 대법정 / 메인 광장 공용 위젯
 class CourtroomPlazaWidget extends StatefulWidget {
   const CourtroomPlazaWidget({
     super.key,
@@ -33,6 +32,10 @@ class CourtroomPlazaWidget extends StatefulWidget {
     this.managePresence = true,
     this.isFullscreen = false,
     this.initialAvatars = const <PlazaAvatarState>[],
+    this.title = '2D 배심원 대법정',
+    this.benchTitle = '⚖️ 겜문철 대법정',
+    this.showQuickShouts = true,
+    this.theme = PlazaTheme.courtroom,
   });
 
   final String caseId;
@@ -44,6 +47,10 @@ class CourtroomPlazaWidget extends StatefulWidget {
   final bool managePresence;
   final bool isFullscreen;
   final List<PlazaAvatarState> initialAvatars;
+  final String title;
+  final String benchTitle;
+  final bool showQuickShouts;
+  final PlazaTheme theme;
 
   @override
   State<CourtroomPlazaWidget> createState() => _CourtroomPlazaWidgetState();
@@ -123,6 +130,8 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
 
     _game = CourtroomPlazaGame(
       myUid: uid,
+      benchTitle: widget.benchTitle,
+      theme: widget.theme,
       onMoveSelf: _handleMoveSelf,
       onTapOtherAvatar: (targetUid, targetNick) {
         if (!mounted) return;
@@ -202,7 +211,6 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
     _game?.activeTool = tool;
   }
 
-  /// 단일 액션 버튼 클릭: 다른 배심원이 있으면 가장 가까운 상대를 조준, 혼자면 앞쪽으로 발동
   void _triggerActionButton() {
     if (_selectedTool == PlazaTool.normal) return;
     final targetUid =
@@ -313,9 +321,9 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
           appBar: AppBar(
-            title: const Text(
-              '실시간 2D 대법정 광장',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+            title: Text(
+              widget.title,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
             ),
             actions: [
               IconButton(
@@ -334,6 +342,10 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
               child: CourtroomPlazaWidget(
                 caseId: widget.caseId,
                 isUnlocked: true,
+                theme: widget.theme,
+                title: widget.title,
+                benchTitle: widget.benchTitle,
+                showQuickShouts: widget.showQuickShouts,
                 onPostAsComment: widget.onPostAsComment,
                 managePresence: false,
                 isFullscreen: true,
@@ -406,9 +418,12 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                const Text(
-                  '2D 배심원 대법정',
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+                Text(
+                  widget.title,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Container(
@@ -460,7 +475,7 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
             ),
           ),
 
-          // Flame 2D 원목 대법정 캔버스
+          // Flame 2D 원목 광장 캔버스
           if (widget.isFullscreen)
             Expanded(
               child: Padding(
@@ -524,7 +539,7 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
             ),
           ),
 
-          // 장난감 선택 칩 + 우측 고정 실행 버튼 (혼자서도 바로 테스트 가능)
+          // 장난감 선택 칩 + 우측 실행 버튼
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
@@ -582,32 +597,33 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
           ),
           const SizedBox(height: 6),
 
-          // 빠른 말풍선 외치기 칩
-          SizedBox(
-            height: 34,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              scrollDirection: Axis.horizontal,
-              itemCount: _quickShouts.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (_, index) {
-                final shout = _quickShouts[index];
-                return ActionChip(
-                  label: Text(
-                    shout,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
+          // 빠른 말풍선 외치기 칩 (사건 법정에서만 표시, 메인 광장에서는 숨김)
+          if (widget.showQuickShouts)
+            SizedBox(
+              height: 34,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                scrollDirection: Axis.horizontal,
+                itemCount: _quickShouts.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, index) {
+                  final shout = _quickShouts[index];
+                  return ActionChip(
+                    label: Text(
+                      shout,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _sendShout(shout, allowCommentPost: false),
-                );
-              },
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _sendShout(shout, allowCommentPost: false),
+                  );
+                },
+              ),
             ),
-          ),
 
-          // 광장 한마디(말풍선) 입력바
+          // 광장 말풍선 입력바
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
             child: Column(
@@ -623,7 +639,7 @@ class _CourtroomPlazaWidgetState extends State<CourtroomPlazaWidget> {
                         decoration: const InputDecoration(
                           counterText: '',
                           isDense: true,
-                          hintText: '법정에서 말풍선 외치기 (7초 표시)',
+                          hintText: '광장에서 말풍선 외치기 (7초 표시)',
                         ),
                       ),
                     ),
